@@ -1,0 +1,240 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Catch-all Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isApproved() {
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/members/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/members/$(request.auth.uid)).data.isApproved == true) ||
+        isAdmin()
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ===============================================================
+    // Validation Blueprints
+    // ===============================================================
+
+    function isValidGuestbookEntry(data) {
+      return data.keys().hasAll(['content', 'author', 'createdAt']) &&
+             data.content is string && data.content.size() <= 500 &&
+             data.author is string && data.author.size() <= 50 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidDiaryEntry(data) {
+      // Allow extra fields for room snapshots
+      return data.keys().hasAll(['content', 'date', 'createdAt']) &&
+             data.content is string && data.content.size() <= 2000 &&
+             data.date is string && data.date.size() <= 20 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidStatusHistory(data) {
+      return data.keys().hasAll(['content', 'createdAt']) &&
+             data.content is string && data.content.size() <= 500 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidStats(data) {
+      return data.keys().hasAll(['today', 'total']) &&
+             data.today is number && data.total is number &&
+             (!data.keys().hasAny(['date']) || data.date is string);
+    }
+
+    function isValidAlbumConfig(data) {
+      return data.keys().hasAll(['folders']) && data.folders is list;
+    }
+
+    function isValidPhoto(data) {
+      return data.keys().hasAll(['folderId', 'title', 'url', 'createdAt']) &&
+             data.folderId is string && data.title is string && data.url is string &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidIlchonRequest(data) {
+      return data.keys().hasAll(['requesterId', 'requesterName', 'requesterPhoto', 'receiverId', 'receiverName', 'receiverIlchonName', 'requesterIlchonName', 'message', 'status', 'createdAt']) &&
+             data.requesterId is string && data.receiverId is string &&
+             data.requesterName is string && data.requesterPhoto is string &&
+             data.receiverName is string && data.receiverIlchonName is string &&
+             data.requesterIlchonName is string && data.message is string &&
+             data.status == 'pending' &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules per Collection
+    // ===============================================================
+
+    // Helper for owner check
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /ilchonRequests/{id} {
+      allow read: if isApproved();
+      allow create: if isApproved() && isValidIlchonRequest(incoming()) && incoming().requesterId == request.auth.uid;
+      allow update: if isApproved() && (existing().receiverId == request.auth.uid || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() || (isApproved() && existing().requesterId == request.auth.uid);
+    }
+
+    // Root collections (Used by admin or for global settings)
+    match /guestbook/{id} {
+      allow read: if isApproved();
+      allow create: if isApproved();
+      allow update, delete: if isAdmin();
+    }
+
+    match /diary/{id} {
+      allow read: if isApproved();
+      allow create: if isApproved(); 
+      allow update: if isApproved(); 
+      allow delete: if isAdmin();
+    }
+
+    match /miniroom/default {
+      allow read: if isApproved();
+      allow write: if isAdmin(); 
+    }
+
+    match /stats/visitors {
+      allow read: if true;
+      allow write: if true; 
+    }
+
+    match /statusHistory/{id} {
+      allow read: if isApproved();
+      allow create: if isApproved();
+      allow delete: if isAdmin();
+    }
+
+    match /config/photoAlbum {
+      allow read: if true;
+      allow write: if true; 
+    }
+
+    match /config/sidebarStats {
+      allow read: if true;
+      allow write: if true;
+    }
+
+    match /config/profile {
+      allow read: if isApproved();
+      allow write: if isApproved(); 
+    }
+
+    match /jukebox/{id} {
+      allow read: if true;
+      allow write: if true; 
+    }
+
+    match /friendSays/{id} {
+      allow read: if true;
+      allow write: if isSignedIn(); 
+    }
+
+    match /admins/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.auth.uid == uid && incoming().secret == '8369';
+      allow delete: if isAdmin(); 
+    }
+
+    match /members/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.auth.uid == uid;
+      allow update: if isSignedIn() && (
+        isAdmin() || 
+        (request.auth.uid == uid && incoming().isApproved == existing().isApproved)
+      );
+    }
+
+    match /photos/{id} {
+      allow read: if isApproved();
+      allow create: if isApproved() && isValidPhoto(incoming());
+      allow update, delete: if isApproved(); 
+    }
+
+    // User-specific collections (The primary structure for individual minihompis)
+    match /users/{userId} {
+      allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+
+      match /guestbook/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow create: if isApproved();
+        allow update, delete: if isOwner(userId) || isAdmin();
+      }
+
+      match /diary/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow create: if isOwner(userId) || isAdmin();
+        allow update: if isApproved(); 
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      match /miniroom/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow write: if isOwner(userId) || isAdmin();
+      }
+
+      match /stats/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow write: if true; 
+      }
+
+      match /statusHistory/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow create: if isOwner(userId) || isAdmin();
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      match /config/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow write: if isOwner(userId) || isAdmin();
+      }
+
+      match /jukebox/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow write: if isOwner(userId) || isAdmin();
+      }
+
+      match /friendSays/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow write: if isApproved(); 
+      }
+
+      match /photos/{id} {
+        allow read: if isApproved() || isOwner(userId) || userId == 'admin';
+        allow create: if (isOwner(userId) || isAdmin()) && isValidPhoto(incoming());
+        allow update, delete: if isOwner(userId) || isAdmin();
+      }
+    }
+  }
+}

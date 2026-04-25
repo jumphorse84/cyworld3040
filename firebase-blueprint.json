@@ -1,0 +1,236 @@
+{
+  "entities": {
+    "GuestbookEntry": {
+      "title": "GuestbookEntry",
+      "description": "방명록 게시글",
+      "type": "object",
+      "properties": {
+        "content": { "type": "string", "description": "내용" },
+        "author": { "type": "string", "description": "작성자 이름" },
+        "authorImage": { "type": "string", "description": "작성자 프로필 이미지 URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "작성 일시" }
+      },
+      "required": ["content", "author", "createdAt"]
+    },
+    "DiaryEntry": {
+      "title": "DiaryEntry",
+      "description": "다이어리 게시글",
+      "type": "object",
+      "properties": {
+        "content": { "type": "string", "description": "내용" },
+        "date": { "type": "string", "description": "날짜 (YYYY.MM.DD)" },
+        "weather": { "type": "string", "description": "날씨 이모지" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "시스템 작성 일시" }
+      },
+      "required": ["content", "date"]
+    },
+    "Miniroom": {
+      "title": "Miniroom",
+      "description": "미니룸 설정",
+      "type": "object",
+      "properties": {
+        "background": { "type": "string", "description": "배경 이미지 URL" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "src": { "type": "string" },
+              "name": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "Stats": {
+      "title": "Stats",
+      "description": "방문자 통계",
+      "type": "object",
+      "properties": {
+        "today": { "type": "number", "description": "오늘 방문자 수" },
+        "total": { "type": "number", "description": "전체 방문자 수" }
+      }
+    },
+    "StatusHistoryEntry": {
+      "title": "StatusHistoryEntry",
+      "description": "자기소개 히스토리 항목",
+      "type": "object",
+      "properties": {
+        "content": { "type": "string", "description": "내용" },
+        "mood": { 
+          "type": "object", 
+          "properties": {
+            "text": { "type": "string" },
+            "emoji": { "type": "string" }
+          }
+        },
+        "image": { "type": "string", "description": "당시 등록된 프로필 이미지 URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "작성 일시" }
+      },
+      "required": ["content", "createdAt"]
+    },
+    "AlbumConfig": {
+      "title": "AlbumConfig",
+      "description": "사진첩 설정 (폴더 리스트 등)",
+      "type": "object",
+      "properties": {
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "count": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "관리자 권한을 가진 사용자",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" }
+      }
+    },
+    "Photo": {
+      "title": "Photo",
+      "description": "사진첩 게시물",
+      "type": "object",
+      "properties": {
+        "folderId": { "type": "string" },
+        "title": { "type": "string" },
+        "author": { "type": "string" },
+        "date": { "type": "string" },
+        "scrapCount": { "type": "number" },
+        "content": { "type": "string" },
+        "url": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folderId", "title", "url", "createdAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "서비스 이용 회원 정보 및 승인 상태",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "isApproved": { "type": "boolean", "description": "관리자 승인 여부" },
+        "requestedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "isApproved"]
+    },
+    "IlchonRequest": {
+      "title": "IlchonRequest",
+      "description": "일촌 신청 내역",
+      "type": "object",
+      "properties": {
+        "requesterId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "requesterPhoto": { "type": "string" },
+        "receiverId": { "type": "string" },
+        "requesterIlchonName": { "type": "string", "description": "상대방을 부를 일촌명" },
+        "receiverIlchonName": { "type": "string", "description": "나를 부를 일촌명" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requesterId", "receiverId", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/ilchonRequests/{id}": {
+      "schema": "IlchonRequest",
+      "description": "일촌 신청 목록"
+    },
+    "/members/{uid}": {
+      "schema": "Member",
+      "description": "전체 회원 명단 및 승인 상태"
+    },
+    "/guestbook/{id}": {
+      "schema": "GuestbookEntry",
+      "description": "방명록 컬렉션"
+    },
+    "/diary/{id}": {
+      "schema": "DiaryEntry",
+      "description": "다이어리 컬렉션"
+    },
+    "/miniroom/default": {
+      "schema": "Miniroom",
+      "description": "기본 미니룸 설정"
+    },
+    "/stats/visitors": {
+      "schema": "Stats",
+      "description": "방문자 통계 데이터"
+    },
+    "/statusHistory/{id}": {
+      "schema": "StatusHistoryEntry",
+      "description": "자기소개 히스토리 컬렉션"
+    },
+    "/config/photoAlbum": {
+      "schema": "AlbumConfig",
+      "description": "사진첩 폴더 구성 정보"
+    },
+    "/admins/{uid}": {
+      "schema": "Admin",
+      "description": "관리자 리스트"
+    },
+    "/photos/{id}": {
+      "schema": "Photo",
+      "description": "사진첩 게시물 리스트"
+    },
+    "/users/{userId}/guestbook/{id}": {
+      "schema": "GuestbookEntry",
+      "description": "사용자별 방명록"
+    },
+    "/users/{userId}/diary/{id}": {
+      "schema": "DiaryEntry",
+      "description": "사용자별 다이어리"
+    },
+    "/users/{userId}/miniroom/default": {
+      "schema": "Miniroom",
+      "description": "사용자별 미니룸 설정"
+    },
+    "/users/{userId}/stats/visitors": {
+      "schema": "Stats",
+      "description": "사용자별 방문자 통계"
+    },
+    "/users/{userId}/statusHistory/{id}": {
+      "schema": "StatusHistoryEntry",
+      "description": "사용자별 자기소개 히스토리"
+    },
+    "/users/{userId}/config/photoAlbum": {
+      "schema": "AlbumConfig",
+      "description": "사용자별 사진첩 폴더 구성"
+    },
+    "/users/{userId}/config/sidebarStats": {
+      "schema": "Stats",
+      "description": "사용자별 사이드바 통계 설정"
+    },
+    "/users/{userId}/config/profile": {
+      "schema": "object",
+      "description": "사용자별 프로필 설정"
+    },
+    "/users/{userId}/jukebox/{id}": {
+      "schema": "object",
+      "description": "사용자별 쥬크박스"
+    },
+    "/users/{userId}/friendSays/{id}": {
+      "schema": "object",
+      "description": "사용자별 일촌평"
+    },
+    "/users/{userId}/photos/{id}": {
+      "schema": "Photo",
+      "description": "사용자별 사진첩"
+    }
+  }
+}

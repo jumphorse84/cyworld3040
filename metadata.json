@@ -1,0 +1,8 @@
+{
+  "name": "싸이월드",
+  "description": "Firebase 연동 및 실시간 미니룸 기능이 포함된 싸이월드 감성 웹앱",
+  "requestFramePermissions": [
+    "autoplay"
+  ],
+  "majorCapabilities": []
+}
