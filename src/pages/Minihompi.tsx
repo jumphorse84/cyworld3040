@@ -60,6 +60,8 @@ import JukeboxView from '../components/JukeboxView';
 import MiniroomView from '../components/MiniroomView';
 import GuestbookView from '../components/GuestbookView';
 import BgmWidget from '../components/BgmWidget';
+import MiniroomReadonly from '../components/MiniroomReadonly';
+import IlchonManageModal from '../components/IlchonManageModal';
 
 const TABS = ['홈', '프로필', '게시판', '쥬크박스', '미니룸', '사진첩', '방명록'];
 
@@ -145,10 +147,34 @@ export default function Minihompi() {
   const [isIlchonRequestModalOpen, setIsIlchonRequestModalOpen] = useState(false);
   const [isIlchonInboxOpen, setIsIlchonInboxOpen] = useState(false);
   const [pendingRequests, setPendingRequests] = useState<any[]>([]);
+  const [isIlchonManageOpen, setIsIlchonManageOpen] = useState(false);
+  const [currentUserMemberInfo, setCurrentUserMemberInfo] = useState<any>(null);
+
+  const handleSaveProfileStatus = async () => {
+    try {
+      await updateDoc(doc(db, 'minihompi', userId), {
+        status: editedStatus,
+        image: editedImage,
+        updatedAt: new Date()
+      });
+      setIsEditingStatus(false);
+      // alert('저장되었습니다.');
+    } catch (e) {
+      console.error(e);
+    }
+  };
 
   const [sidebarStats, setSidebarStats] = useState({ dday: 50, attendees: 50, sponsorship: 50 });
   const [isSidebarStatsEditOpen, setIsSidebarStatsEditOpen] = useState(false);
   const [tempSidebarStats, setTempSidebarStats] = useState({ dday: 50, attendees: 50, sponsorship: 50 });
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const [isMobileBgmOpen, setIsMobileBgmOpen] = useState(false);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const moods = [
     { text: '지겨움', emoji: '💤' },
@@ -721,13 +747,15 @@ export default function Minihompi() {
   }
 
   return (
-    <div className="min-h-screen bg-[#9b9b9b] flex items-center justify-center font-['Dotum', '돋움', sans-serif] p-4 select-none overflow-hidden relative">
+    <div className={`min-h-screen flex ${isMobile ? 'bg-[#f0f0f0] items-start' : 'bg-[#9b9b9b] items-center justify-center p-4'} font-['Dotum', '돋움', sans-serif] select-none overflow-x-hidden relative`}>
       {/* 격자 무늬 배경 장식 */}
-      <div className="absolute inset-0 pointer-events-none opacity-[0.12]" 
-           style={{ 
-             backgroundImage: 'linear-gradient(#000 1px, transparent 1px), linear-gradient(90deg, #000 1px, transparent 1px)', 
-             backgroundSize: '22px 22px' 
-           }}></div>
+      {!isMobile && (
+        <div className="absolute inset-0 pointer-events-none opacity-[0.12]" 
+             style={{ 
+               backgroundImage: 'linear-gradient(#000 1px, transparent 1px), linear-gradient(90deg, #000 1px, transparent 1px)', 
+               backgroundSize: '22px 22px' 
+             }}></div>
+      )}
 
       {/* 메인 프레임 */}
       <CaptureModal 
@@ -750,6 +778,294 @@ export default function Minihompi() {
         isAdmin={isAdmin}
         onDelete={handleDeleteHistory}
       />
+      {/* 일촌 파도타기 신청 현황 모달 */}
+      <IlchonInboxModal
+        isOpen={isIlchonInboxOpen}
+        onClose={() => setIsIlchonInboxOpen(false)}
+        requests={pendingRequests}
+      />
+      {/* 일촌 관리 모달 */}
+      {isIlchonManageOpen && user && (
+        <IlchonManageModal
+          isOpen={isIlchonManageOpen}
+          onClose={() => setIsIlchonManageOpen(false)}
+          currentUser={{ uid: user.uid, displayName: user.displayName || currentUserMemberInfo?.displayName || '나' }}
+          isAdmin={isAdmin}
+        />
+      )}
+
+      {/* ================= 모바일 레이아웃 ================= */}
+      {isMobile && (
+        <div className="w-full flex flex-col items-center">
+          {/* Top App Bar */}
+          <div className="w-full h-[50px] bg-[#1a93c4] flex items-center justify-between px-4 sticky top-0 z-50 shadow-sm">
+            <div className="text-white font-bold text-[14px]">
+              {profile.name}님의 미니홈피
+            </div>
+            <div className="flex gap-4 text-white text-[18px]">
+              <span>⚙️</span>
+              <span>🔗</span>
+              <span onClick={() => setIsMobileBgmOpen(true)} className="cursor-pointer">🎵</span>
+              <span>🌊</span>
+            </div>
+          </div>
+          
+          <div className="w-full max-w-[600px] px-3 py-4 flex flex-col gap-4 flex-1">
+            
+            {activeTab === '홈' ? (
+              <>
+            {/* 1. Profile Card */}
+            <div className="bg-white rounded-[15px] p-5 shadow-sm border border-gray-100 flex flex-col gap-4">
+              <div className="flex gap-4 items-center">
+                <div className="w-[80px] h-[80px] rounded-[25px] border border-gray-200 overflow-hidden bg-gray-50 flex-shrink-0">
+                  <img src={profile.image} alt="Profile" className="w-full h-full object-cover" />
+                </div>
+                <div className="flex flex-col flex-1 justify-center">
+                  <div className="font-bold text-[15px] text-[#3eb3c7] mb-1">{profile.name}</div>
+                  <div className="text-[12px] text-gray-700">{profile.title}</div>
+                  <div className="text-[10px] text-gray-400 mt-2 flex gap-2">
+                    <span className="text-[#3eb3c7]">TODAY 15</span>
+                    <span>|</span>
+                    <span>TOTAL 1,234</span>
+                  </div>
+                </div>
+              </div>
+              
+              <div className="text-[12px] text-gray-600 leading-relaxed px-1">
+                {isEditingStatus ? (
+                  <div className="flex flex-col gap-2 w-full mt-2 bg-gray-50 p-2 rounded border border-gray-200">
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[9px] text-[#3eb3c7] font-bold">PROFILE IMAGE</span>
+                      <div className="flex gap-1 items-center">
+                        <input 
+                          type="text"
+                          className="flex-1 border border-gray-300 rounded-sm px-1 py-0.5 outline-none text-[9px]"
+                          placeholder="URL 입력 또는 파일 선택"
+                          value={editedImage}
+                          onChange={(e) => setEditedImage(e.target.value)}
+                        />
+                        <button 
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isUploading}
+                          className="bg-[#f0f0f0] border border-gray-300 rounded-sm p-1 hover:bg-gray-100 disabled:opacity-50"
+                        >
+                          <span className="text-[10px]">업로드</span>
+                        </button>
+                      </div>
+                      {isUploading && <span className="text-[8px] text-blue-500 animate-pulse">이미지 변환 중...</span>}
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[9px] text-[#3eb3c7] font-bold">STATUS TEXT</span>
+                      <textarea 
+                        className="w-full border border-gray-300 rounded-sm p-1 outline-none resize-none min-h-[60px] text-[10px]"
+                        value={editedStatus}
+                        onChange={(e) => setEditedStatus(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex justify-end gap-1 mt-1">
+                      <button onClick={handleSaveProfileStatus} className="bg-white border border-gray-300 px-2 py-0.5 text-[9px] font-bold hover:bg-gray-50 text-gray-700">저장</button>
+                      <button onClick={() => setIsEditingStatus(false)} className="bg-white border border-gray-300 px-2 py-0.5 text-[9px] font-bold hover:bg-gray-50 text-gray-700">취소</button>
+                    </div>
+                  </div>
+                ) : (
+                  <span className="whitespace-pre-wrap">{profile.intro}</span>
+                )}
+              </div>
+
+              {isOwner && (
+                <div className="flex gap-2 justify-end">
+                  <button onClick={() => { setEditedStatus(profile.status); setEditedImage(profile.image || ''); setIsEditingStatus(true); }} className="text-[10px] text-gray-400 font-bold hover:text-[#ff6600]">▶ EDIT</button>
+                  <button onClick={() => setIsHistoryOpen(true)} className="text-[10px] text-gray-400 font-bold hover:text-[#ff6600]">▶ HISTORY</button>
+                </div>
+              )}
+
+              <div className="w-full border-t border-gray-100 border-dashed"></div>
+              <div className="flex justify-between items-center text-[12px]">
+                <div className="relative">
+                  <div 
+                    onClick={() => setIsMoodOpen(!isMoodOpen)}
+                    className="flex items-center gap-2 cursor-pointer hover:opacity-80"
+                  >
+                    <span className="text-[#3eb3c7] font-bold text-[11px]">Today is..</span>
+                    <span>{mood.emoji} {mood.text}</span>
+                  </div>
+                  {isMoodOpen && (
+                    <div className="absolute top-full left-0 w-[120px] bg-white border border-gray-300 mt-1 shadow-lg z-50">
+                      {moods.map((m) => (
+                        <div 
+                          key={m.text}
+                          onClick={() => { 
+                            setMood(m); 
+                            setIsMoodOpen(false); 
+                            if (isOwner || isAdmin) {
+                              setDoc(getDocRef(db, userId, 'config', 'profile'), { mood: m }, { merge: true });
+                            }
+                          }}
+                          className="px-2 py-1.5 text-[11px] hover:bg-[#f0f8ff] cursor-pointer flex items-center gap-2 border-b border-gray-100 last:border-0"
+                        >
+                          <span>{m.emoji}</span>
+                          <span className="text-gray-700">{m.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="flex gap-3 text-gray-500 font-bold">
+                  <span><span className="text-[#3eb3c7]">일촌</span> 37</span>
+                  <span><span className="text-[#3eb3c7]">즐겨찾기</span> 0</span>
+                </div>
+              </div>
+              
+              <div className="flex gap-2 mt-1">
+                <select 
+                  className="flex-1 border border-gray-300 rounded text-[11px] p-1 text-gray-600 bg-gray-50 outline-none"
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      navigate(`/minihompi/${e.target.value}`);
+                      e.target.value = '';
+                    }
+                  }}
+                >
+                  <option value="" disabled>★ 일촌 파도타기</option>
+                  {ownerIlchons.map(ilchon => {
+                    const isRequester = ilchon.requesterId === userId;
+                    const friendId = isRequester ? ilchon.receiverId : ilchon.requesterId;
+                    const friendIlchonName = isRequester ? ilchon.receiverIlchonName : ilchon.requesterIlchonName;
+                    const friendName = isRequester ? ilchon.receiverName : ilchon.requesterName;
+                    return (
+                      <option key={ilchon.id} value={friendId}>
+                        {friendName} ({friendIlchonName})
+                      </option>
+                    );
+                  })}
+                </select>
+                {isOwner && (
+                  <button onClick={() => setIsIlchonManageOpen(true)} className="border border-gray-300 rounded px-3 text-[11px] text-gray-600 bg-gray-50 hover:bg-gray-100 flex gap-1 items-center">
+                    ♥ 일촌 관리
+                    {pendingRequests.length > 0 && (
+                       <span className="bg-[#ff6600] text-white text-[9px] px-1 rounded-full animate-pulse">
+                         {pendingRequests.length}
+                       </span>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 1.5 Recent Posts Card */}
+            <div className="bg-white rounded-[15px] p-5 shadow-sm border border-gray-100 flex flex-col gap-3">
+              <div className="font-bold text-[12px] text-[#3eb3c7]">Updated News</div>
+              <div className="w-full border-t border-gray-100 border-dashed"></div>
+              <div className="flex flex-col gap-2">
+                <div className="flex justify-between items-center text-[12px]">
+                  <span className="text-gray-600 truncate hover:underline cursor-pointer">사진첩에 새 사진이 있습니다.</span>
+                  <span className="text-gray-400 text-[10px] whitespace-nowrap ml-2">12:30</span>
+                </div>
+                <div className="flex justify-between items-center text-[12px]">
+                  <span className="text-gray-600 truncate hover:underline cursor-pointer">방명록에 새 글이 있습니다.</span>
+                  <span className="text-gray-400 text-[10px] whitespace-nowrap ml-2">어제</span>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Menu / Stats Card */}
+            <div className="bg-white rounded-[15px] p-5 shadow-sm border border-gray-100 flex flex-col gap-4">
+               <div className="grid grid-cols-4 gap-2 text-center text-[11px] text-gray-600 font-bold mb-2">
+                 <div onClick={() => setActiveTab('게시판')} className="flex flex-col gap-1 items-center cursor-pointer hover:text-[#3eb3c7]">
+                   <span className="text-[18px]">📋</span>
+                   <span>게시판</span>
+                 </div>
+                 <div onClick={() => setActiveTab('사진첩')} className="flex flex-col gap-1 items-center cursor-pointer hover:text-[#3eb3c7]">
+                   <span className="text-[18px]">📷</span>
+                   <span>사진첩</span>
+                 </div>
+                 <div onClick={() => setActiveTab('방명록')} className="flex flex-col gap-1 items-center cursor-pointer hover:text-[#3eb3c7]">
+                   <span className="text-[18px]">📝</span>
+                   <span>방명록</span>
+                 </div>
+                 <div onClick={() => setActiveTab('미니룸')} className="flex flex-col gap-1 items-center cursor-pointer hover:text-[#3eb3c7]">
+                   <span className="text-[18px]">🏠</span>
+                   <span>미니룸</span>
+                 </div>
+               </div>
+            </div>
+            
+            {/* 3. Miniroom Card */}
+            <div className="bg-white rounded-[15px] p-5 shadow-sm border border-gray-100 flex flex-col gap-4">
+              <div className="flex justify-between items-center">
+                 <div className="font-bold text-[14px] text-[#3eb3c7]">미니룸</div>
+                 {isOwner && (
+                   <button onClick={() => setActiveTab('미니룸')} className="text-[10px] text-gray-400 hover:text-[#ff6600]">
+                     미니룸 관리 ▶
+                   </button>
+                 )}
+              </div>
+              <div className="border border-gray-200 rounded-[10px] overflow-hidden">
+                <MiniroomReadonly 
+                  wallpaper={wallpaper}
+                  floor={floor}
+                  placedItems={roomData.placedItems}
+                />
+              </div>
+            </div>
+            
+            {/* 4. Guestbook Input Card */}
+            <div className="bg-white rounded-[15px] p-5 shadow-sm border border-gray-100 flex flex-col gap-3">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-[12px] text-[#3eb3c7]">일촌평</span>
+                <span className="text-[10px] text-gray-400">남기기</span>
+              </div>
+              <div className="flex gap-2">
+                <input 
+                  type="text" 
+                  placeholder="일촌평을 남겨주세요." 
+                  className="flex-1 border border-gray-300 rounded text-[11px] p-2 outline-none bg-gray-50"
+                />
+                <button className="bg-[#ff6600] text-white px-4 rounded text-[11px] font-bold whitespace-nowrap">
+                  확인
+                </button>
+              </div>
+            </div>
+            </>
+            ) : (
+              <div className="bg-white rounded-[15px] p-2 shadow-sm border border-gray-100 min-h-[500px]">
+                <div className="flex justify-between mb-2 px-2 pt-2">
+                  <h2 className="font-bold text-[#3eb3c7]">{activeTab}</h2>
+                  <button onClick={() => setActiveTab('홈')} className="text-[10px] text-gray-400 font-bold border border-gray-200 px-2 rounded-sm hover:bg-gray-50">홈으로 돌아가기 ▶</button>
+                </div>
+                <div className="w-full">
+                  {activeTab === '프로필' && <ProfileView ownerId={userId} profile={profile} statusHistory={statusHistory} setProfile={setProfile} isAdmin={isAdmin} isOwner={isOwner} />}
+                  {activeTab === '게시판' && <DiaryView ownerId={userId} entries={diaryEntries} isAdmin={isAdmin || isOwner} />}
+                  {activeTab === '쥬크박스' && <JukeboxView ownerId={userId} isAdmin={isAdmin || isOwner} jukeboxEntries={jukeboxEntries} />}
+                  {activeTab === '미니룸' && <MiniroomView ownerId={userId} wallpaper={wallpaper} setWallpaper={setWallpaper} floor={floor} setFloor={setFloor} roomData={roomData} onSave={setRoomData} isAdmin={isAdmin} canEdit={isAdmin || isOwner} />}
+                  {activeTab === '사진첩' && <PhotoView ownerId={userId} isAdmin={isAdmin || isOwner} selectedFolderId={selectedFolderId} folders={folders} />}
+                  {activeTab === '방명록' && <GuestbookView ownerId={userId} entries={guestbookEntries} onAdd={handleAddGuestbook} isOwner={isOwner} user={user} />}
+                </div>
+              </div>
+            )}
+            
+          </div>
+          
+          {/* Mobile BGM Player Modal */}
+          {isMobileBgmOpen && (
+            <div className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center p-4">
+              <div className="bg-white rounded-[15px] w-full max-w-[400px] overflow-hidden flex flex-col">
+                <div className="bg-[#1a93c4] p-3 flex justify-between items-center">
+                  <span className="text-white font-bold text-[13px]">BGM Player</span>
+                  <button onClick={() => setIsMobileBgmOpen(false)} className="text-white font-bold text-[14px]">X</button>
+                </div>
+                <div className="p-4">
+                  <BgmWidget jukeboxEntries={jukeboxEntries} />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= 데스크탑 레이아웃 ================= */}
+      {!isMobile && (
       <div className="relative bg-[#76adcf] p-[10px] rounded-[15px] shadow-2xl border border-[#5a8ba8] flex max-w-[850px] w-full h-[680px] z-10">
         
         {/* 내부 흰색 프레임 */}
@@ -1131,7 +1447,7 @@ export default function Minihompi() {
               {activeTab === '쥬크박스' && <JukeboxView ownerId={userId} isAdmin={isAdmin || isOwner} jukeboxEntries={jukeboxEntries} />}
               {activeTab === '미니룸' && <MiniroomView ownerId={userId} wallpaper={wallpaper} setWallpaper={setWallpaper} floor={floor} setFloor={setFloor} roomData={roomData} onSave={setRoomData} isAdmin={isAdmin} canEdit={isAdmin || isOwner} />}
               {activeTab === '사진첩' && <PhotoView ownerId={userId} isAdmin={isAdmin || isOwner} selectedFolderId={selectedFolderId} folders={folders} />}
-              {activeTab === '방명록' && <GuestbookView entries={guestbookEntries} onAdd={handleAddGuestbook} isAdmin={isAdmin || isOwner} />}
+              {activeTab === '방명록' && <GuestbookView ownerId={userId} entries={guestbookEntries} onAdd={handleAddGuestbook} isOwner={isOwner} user={user} />}
             </div>
           </div>
 
@@ -1242,8 +1558,9 @@ export default function Minihompi() {
           </div>
          </div>
        </div>
-     </div>
-   );
+      )}
+    </div>
+  );
 }
 
 

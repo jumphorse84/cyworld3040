@@ -173,11 +173,28 @@ export default function AnimatedSpriteCharacter({
 
   useEffect(() => {
     const img = new Image();
-    img.src = icon || "/character-sprite.png";
-    img.onload = () => {
-      imageRef.current = img;
-      rafRef.current = requestAnimationFrame(loop);
-    };
+    fetch(icon || "/character-sprite.png")
+      .then(res => res.blob())
+      .then(blob => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          img.src = reader.result as string;
+          img.onload = () => {
+            imageRef.current = img;
+            rafRef.current = requestAnimationFrame(loop);
+          };
+        };
+        reader.readAsDataURL(blob);
+      })
+      .catch(err => {
+        console.error("Failed to load sprite image:", err);
+        // Fallback
+        img.src = icon || "/character-sprite.png";
+        img.onload = () => {
+          imageRef.current = img;
+          rafRef.current = requestAnimationFrame(loop);
+        };
+      });
 
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);

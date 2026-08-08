@@ -64,7 +64,7 @@ export default function MiniroomReadonly({ wallpaper, floor, placedItems }: any)
            <div
              key={el.id || el.instanceId}
              className="absolute flex flex-col items-center group pointer-events-none"
-             style={{ left: el.x, top: el.y, transform: 'translate(-50%, -100%)' }}
+             style={{ left: `${el.x}%`, top: `${el.y}%`, transform: 'translate(-50%, -100%)' }}
            >
              <div style={{ transform: `rotate(${el.rotation || 0}deg)`, transformOrigin: 'center bottom', width: '100%', height: '100%' }} className="relative flex flex-col items-center justify-end">
                {isBubble ? (

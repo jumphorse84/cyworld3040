@@ -1,10 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Camera, Settings } from 'lucide-react';
-import { addDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-import { getColRef } from '../lib/dbUtils';
+import { addDoc, serverTimestamp, deleteDoc } from 'firebase/firestore';
+import { db, storage } from '../lib/firebase';
+import { getColRef, getDocRef } from '../lib/dbUtils';
+import { ref, uploadString, getDownloadURL } from 'firebase/storage';
+import html2canvas from 'html2canvas-pro';
 import AnimatedSpriteCharacter from './AnimatedSpriteCharacter';
 import { getFloorStyle } from './MiniroomReadonly';
+import NameContextMenu from './NameContextMenu';
 
 interface HomeViewProps {
   ownerId?: string;
@@ -14,29 +18,122 @@ interface HomeViewProps {
   photoEntries?: any[];
   folders?: any[];
   friendSayEntries?: any[];
+  jukeboxEntries?: any[];
   user?: any;
   setActiveTab?: (tab: string) => void;
   wallpaper: any;
   floor: any;
   roomData: any;
   onCapture: () => void;
+  isOwner?: boolean;
+  isAdmin?: boolean;
+  ilchonStatus?: string | null;
+  currentIlchonName?: string;
+  onIlchonRequest?: (targetUser: any) => void;
 }
 
-export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEntries = [], photoEntries = [], folders = [], friendSayEntries = [], user, setActiveTab, wallpaper, floor, roomData, onCapture }: HomeViewProps) {
+export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEntries = [], photoEntries = [], folders = [], friendSayEntries = [], jukeboxEntries = [], user, setActiveTab, wallpaper, floor, roomData, onCapture, isOwner, isAdmin, ilchonStatus, currentIlchonName, onIlchonRequest }: HomeViewProps) {
   const [newFriendSay, setNewFriendSay] = useState('');
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [canvasSnapshots, setCanvasSnapshots] = useState<Record<string, string>>({});
+  const captureRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+
+  React.useEffect(() => {
+    if (window.Kakao && !window.Kakao.isInitialized()) {
+      window.Kakao.init('5470bb583a19e4747018f5a47d1334f3');
+    }
+  }, []);
+
+  const handleKakaoShare = async () => {
+    if (!captureRef.current) return;
+    
+    // Step 1: Snapshot all canvases BEFORE React re-render removes them
+    const snapshots: Record<string, string> = {};
+    captureRef.current.querySelectorAll('canvas').forEach((c) => {
+      const id = c.closest('[data-instance-id]')?.getAttribute('data-instance-id');
+      if (id) {
+        try { snapshots[id] = c.toDataURL('image/png'); } catch(e) { /* ignore */ }
+      }
+    });
+    setCanvasSnapshots(snapshots);
+    setIsCapturing(true);
+    
+    try {
+      // Wait for React to re-render DOM with static <img> placeholders
+      await new Promise(resolve => setTimeout(resolve, 200));
+
+      const canvas = await html2canvas(captureRef.current, {
+        useCORS: true,
+        scale: 2,
+        backgroundColor: null,
+        logging: false
+      });
+      
+      const dataUrl = canvas.toDataURL('image/png');
+      
+      const fileName = `miniroom_shares/${ownerId || 'home'}_${Date.now()}.png`;
+      const storageRef = ref(storage, fileName);
+      await uploadString(storageRef, dataUrl, 'data_url');
+      const downloadURL = await getDownloadURL(storageRef);
+      
+      if (window.Kakao) {
+        window.Kakao.Share.sendDefault({
+          objectType: 'feed',
+          content: {
+            title: 'FOREST3040 미니룸에 놀러오세요!',
+            description: '아기자기하게 꾸며진 나만의 공간, 미니룸을 구경해보세요.',
+            imageUrl: downloadURL,
+            link: {
+              mobileWebUrl: window.location.href,
+              webUrl: window.location.href,
+            },
+          },
+          buttons: [
+            {
+              title: '미니홈피 방문하기',
+              link: {
+                mobileWebUrl: window.location.href,
+                webUrl: window.location.href,
+              },
+            },
+          ],
+        });
+      }
+    } catch (err: any) {
+      console.error(err);
+      alert(`카카오톡 전송 중 오류가 발생했습니다.\n원인: ${err?.message || JSON.stringify(err)}`);
+    } finally {
+      setIsCapturing(false);
+      setCanvasSnapshots({});
+    }
+  };
 
   const handleAddFriendSay = async () => {
     if (!user) {
-      alert("일촌(로그인)만 일촌평을 남길 수 있습니다.");
+      alert("로그인 후 이용 가능합니다.");
+      return;
+    }
+    if (!isOwner && !isAdmin && ilchonStatus !== 'accepted') {
+      alert("일촌만 일촌평을 남길 수 있습니다. 일촌을 맺어주세요!");
       return;
     }
     if (!newFriendSay.trim()) return;
 
+    let authorName = user?.displayName || user?.email?.split('@')[0];
+    if (!authorName && isAdmin) authorName = '포레스트';
+    if (!authorName) authorName = '익명';
+    if (currentIlchonName) {
+      authorName = currentIlchonName + " " + authorName;
+    } else if (isOwner) {
+      authorName = "주인장 " + authorName;
+    }
+
     try {
       await addDoc(getColRef(db, ownerId, 'friendSays'), {
         content: newFriendSay,
-        author: user.displayName || user.email.split('@')[0],
-        userId: user.uid,
+        author: authorName,
+        userId: isAdmin ? 'admin' : user.uid,
         createdAt: serverTimestamp()
       });
       setNewFriendSay('');
@@ -45,6 +142,17 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
       alert("일촌평 등록 오류");
     }
   };
+
+  const handleDeleteFriendSay = async (id: string) => {
+    if (!window.confirm('정말 삭제하시겠습니까?')) return;
+    try {
+      await deleteDoc(getDocRef(db, ownerId, 'friendSays', id));
+    } catch (e) {
+      console.error(e);
+      alert('일촌평 삭제 중 오류가 발생했습니다.');
+    }
+  };
+
   const getTodayStr = () => {
     const today = new Date();
     const year = today.getFullYear();
@@ -63,6 +171,7 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
   const diaryTodayCount = diaryEntries.filter(d => d.date === getTodayStr() || checkIsToday(d.createdAt)).length;
   const guestbookTodayCount = guestbookEntries.filter(g => checkIsToday(g.createdAt)).length;
   const photoTodayCount = photoEntries.filter(p => checkIsToday(p.createdAt)).length;
+  const jukeboxTodayCount = jukeboxEntries.filter(j => checkIsToday(j.createdAt)).length;
 
   const getTs = (timestamp: any) => {
     if (!timestamp) return 0;
@@ -95,24 +204,25 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
     }))
   ].sort((a, b) => b.ts - a.ts);
 
-  const defaultPosts = [
-    { id: 'd1', type: '동영상', title: '맘에 드는 아이템은 소망상...', color: '#8cc3d9' },
-    { id: 'd2', type: '게시판', title: '내 개성은 미니미로', color: '#6b7bba' },
-    { id: 'd3', type: '갤러리', title: '스킨, 메뉴효과 예약기능 좋아', color: '#78c278' },
-    { id: 'd4', type: '사진첩', title: '더욱 편리해진 사용중 아이템', color: '#c25e5e' },
-  ];
-
   const displayPosts = allPosts.slice(0, 4);
 
   const stats = {
     게시판: { today: diaryTodayCount, total: diaryEntries.length, tab: '게시판' },
-    쥬크박스: { today: 0, total: 5, tab: '쥬크박스' },
+    쥬크박스: { today: jukeboxTodayCount, total: jukeboxEntries.length, tab: '쥬크박스' },
     사진첩: { today: photoTodayCount, total: photoEntries.length, tab: '사진첩' },
     방명록: { today: guestbookTodayCount, total: guestbookEntries.length, tab: '방명록' }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col relative h-full">
+      {isCapturing && (
+        <div className="absolute inset-0 bg-black/60 z-[200] flex flex-col items-center justify-center rounded-sm">
+          <div className="text-[50px] animate-bounce mb-4">📸</div>
+          <div className="text-white font-bold text-[14px] bg-[#ff6600] px-5 py-3 rounded-full shadow-lg border border-white/50">
+            미니룸 사진을 인화 중입니다... 찰칵!
+          </div>
+        </div>
+      )}
       <section className="flex justify-between items-start mb-6">
         {/* 최근게시물 (Updated News) */}
         <div className="flex-1 max-w-[320px]">
@@ -207,8 +317,10 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
           <span className="text-[11px] font-bold text-[#8eb038] font-['Dotum']">어느 숲 속</span>
         </div>
         
+        
         <div 
-          className="w-full aspect-[16/9] border border-gray-300 rounded-sm relative overflow-hidden shadow-inner select-none"
+          ref={captureRef}
+          className="w-full aspect-[16/9] border border-gray-300 rounded-sm relative overflow-hidden shadow-inner select-none bg-white"
           style={getFloorStyle(floor)}
         >
           {/* Floor is the base background */}
@@ -254,6 +366,7 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
                 return (
                    <div
                      key={el.id}
+                     data-instance-id={el.instanceId}
                      className="absolute flex flex-col items-center group cursor-default"
                      style={{ left: `${el.x}%`, top: `${el.y}%`, transform: 'translate(-50%, -100%)' }}
                    >
@@ -263,21 +376,30 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
                             <div className="text-center font-bold text-gray-700">{el.item.text}</div>
                             <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-white border-b border-r border-gray-300 transform rotate-45"></div>
                           </div>
-                       ) : el.item.isSprite ? (
-                          <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center z-10 pointer-events-auto">
-                             <AnimatedSpriteCharacter 
-                               width={el.item.width} 
-                               height={el.item.height} 
-                               icon={el.item.icon} 
-                               idleSequence={el.item.idleSequence}
-                               greetSequence={el.item.greetSequence}
-                               heartSequence={el.item.heartSequence}
-                                frames={el.item.frames}
-                                noBreathing={el.item.noBreathing}
-                                 actionSequences={el.item.actionSequences}
-                              />
-                          </div>
-                       ) : el.item.isMultiDir ? (
+                        ) : el.item.isSprite ? (
+                           isCapturing && canvasSnapshots[el.instanceId] ? (
+                             <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center z-10 pointer-events-none">
+                               <img 
+                                 src={canvasSnapshots[el.instanceId]} 
+                                 style={{ width: '100%', height: '100%', objectFit: 'contain', imageRendering: 'pixelated' }}
+                               />
+                             </div>
+                           ) : (
+                             <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center z-10 pointer-events-auto">
+                                <AnimatedSpriteCharacter 
+                                  width={el.item.width} 
+                                  height={el.item.height} 
+                                  icon={el.item.icon} 
+                                  idleSequence={el.item.idleSequence}
+                                  greetSequence={el.item.greetSequence}
+                                  heartSequence={el.item.heartSequence}
+                                  frames={el.item.frames}
+                                  noBreathing={el.item.noBreathing}
+                                  actionSequences={el.item.actionSequences}
+                                 />
+                             </div>
+                           )
+                        ) : el.item.isMultiDir ? (
                           <div 
                            style={{ 
                              width: el.item.width, 
@@ -295,7 +417,7 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
                               <span style={{ fontSize: `${el.item.height * 0.8}px` }} className="drop-shadow-md">{el.item.icon}</span>
                             ) : (
                               <img 
-                                src={el.item.icon} 
+                                src={el.item.icon.startsWith('/') ? window.location.origin + el.item.icon : el.item.icon} 
                                 className={`w-full h-full object-bottom object-contain filter drop-shadow-[0_4px_3px_rgba(0,0,0,0.3)] ${el.item.icon === '/yb.gif' ? 'scale-[2.5] origin-bottom mix-blend-multiply !drop-shadow-none' : ''}`} 
                                 style={{ imageRendering: 'pixelated' }} 
                               />
@@ -327,7 +449,7 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
           </div>
           <div className="flex gap-3 items-center">
             <span className="cursor-pointer hover:underline text-[#5a8ba8]">▶ 미니룸 답글달기<span className="text-gray-400">[0]</span></span>
-            <span className="cursor-pointer hover:underline text-[#5a8ba8] flex items-center gap-0.5">▶ 폰전송<div className="w-2 h-2 bg-[#f4a42c] border border-[#d28114] rounded-[1px]"></div></span>
+            <span onClick={handleKakaoShare} className={`cursor-pointer hover:underline text-[#5a8ba8] flex items-center gap-0.5 ${isCapturing ? 'opacity-50 pointer-events-none' : ''}`}>▶ 카카오톡 전송<div className="w-2 h-2 bg-[#f9e000] border border-[#d4b900] rounded-[1px]"></div></span>
           </div>
         </div>
       </section>
@@ -364,10 +486,27 @@ export default function HomeView({ ownerId, miniroom, diaryEntries, guestbookEnt
                 : '';
               
               return (
-                <div key={entry.id} className="flex items-center py-1.5 border-b border-gray-200">
+                <div key={entry.id} className="flex items-center py-1.5 border-b border-gray-200 group">
                   <span className="shrink-0 mr-1 text-gray-400">·</span>
-                  <span className="truncate">{entry.content?.replace(/^▶\s*/, '')} <span className="text-gray-600">(<span className="text-[#3eb3c7] hover:underline cursor-pointer">{entry.author}</span>)</span></span>
+                  <span className="truncate flex-1">{entry.content?.replace(/^▶\s*/, '')} <span className="text-gray-600">(<NameContextMenu
+                      userId={entry.userId}
+                      displayName={entry.author}
+                      currentUser={user}
+                      pageOwnerId={ownerId}
+                      ilchonStatus={ilchonStatus}
+                      onIlchonRequest={onIlchonRequest}
+                      className="text-[#3eb3c7]"
+                    />)</span></span>
                   {displayDate && <span className="text-gray-400 text-[10px] ml-2 tracking-tighter shrink-0">{displayDate}</span>}
+                  {(isOwner || isAdmin || user?.uid === entry.userId || entry.userId === 'admin') && (
+                    <button 
+                      onClick={() => handleDeleteFriendSay(entry.id)}
+                      className="ml-2 text-gray-300 hover:text-red-500 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity shrink-0 font-bold"
+                      title="삭제"
+                    >
+                      ✕
+                    </button>
+                  )}
                 </div>
               );
             })

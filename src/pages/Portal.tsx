@@ -1,9 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { auth, db } from '../lib/firebase';
+import { auth, db, storage } from '../lib/firebase';
 import { signInWithPopup, GoogleAuthProvider, OAuthProvider, onAuthStateChanged, signOut, signInAnonymously } from 'firebase/auth';
-import { doc, getDoc, setDoc, onSnapshot, query, collection, where, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { UserCheck, Clock, ShieldAlert, ListMusic } from 'lucide-react';
+import { doc, getDoc, setDoc, onSnapshot, query, collection, where, updateDoc, serverTimestamp, deleteDoc, getDocs, orderBy, limit, addDoc } from 'firebase/firestore';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { UserCheck, UserX, Clock, ShieldAlert, ListMusic, Users } from 'lucide-react';
+import MessageInboxModal from '../components/MessageInboxModal';
+import MessageSendModal from '../components/MessageSendModal';
+import { IlchonInboxModal } from '../components/IlchonInboxModal';
+import DotoriRechargeModal from '../components/DotoriRechargeModal';
+import MemberManageModal from '../components/MemberManageModal';
+import PeopleSearchModal from '../components/PeopleSearchModal';
 
 export default function Portal() {
   const navigate = useNavigate();
@@ -18,8 +25,58 @@ export default function Portal() {
   const [isMinimeModalOpen, setIsMinimeModalOpen] = useState(false);
   const [adminListError, setAdminListError] = useState<string | null>(null);
   const showAdminFeatures = isAdminLoggedIn;
+  const [isInboxOpen, setIsInboxOpen] = useState(false);
+  const [isMsgSendOpen, setIsMsgSendOpen] = useState(false);
+  const [replyReceiver, setReplyReceiver] = useState<{ userId: string; displayName: string } | null>(null);
+  const [messages, setMessages] = useState<any[]>([]);
+  const [latestNewcomer, setLatestNewcomer] = useState<string>('새가족');
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [isIlchonInboxOpen, setIsIlchonInboxOpen] = useState(false);
+  const [pendingIlchonRequests, setPendingIlchonRequests] = useState<any[]>([]);
+  const ilchonAutoPopupShownRef = React.useRef(false);
+  const [isRechargeOpen, setIsRechargeOpen] = useState(false);
+  const [isMemberManageOpen, setIsMemberManageOpen] = useState(false);
+  const [isPeopleSearchOpen, setIsPeopleSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCategory, setSearchCategory] = useState('통합검색');
+  const [myIlchonsSent, setMyIlchonsSent] = useState<any[]>([]);
+  const [myIlchonsReceived, setMyIlchonsReceived] = useState<any[]>([]);
+  const [retreatPosterUrl, setRetreatPosterUrl] = useState<string | null>(null);
   
-  const minimeList = ['/1.png', '/2.png'];
+  // 수련회 홈페이지 통합 관련 상태
+  const [activeNoticeTab, setActiveNoticeTab] = useState('수련회');
+  const [expandedNoticeId, setExpandedNoticeId] = useState<string | null>('schedule');
+  const [retreatModalContent, setRetreatModalContent] = useState<string | null>(null);
+  const noticeAreaRef = useRef<HTMLDivElement>(null);
+
+  // 추가 기능 상태
+  const [retreatComments, setRetreatComments] = useState<any[]>([]);
+  const [newCommentText, setNewCommentText] = useState('');
+  
+  const [logoClickCount, setLogoClickCount] = useState(0);
+  const [isEasterEggOpen, setIsEasterEggOpen] = useState(false);
+  
+  const [isRegListOpen, setIsRegListOpen] = useState(false);
+  const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
+  
+  // 하드코딩된 사전등록 명단 (방법 B 수동 업데이트)
+  const registeredMembers = [
+    { name: '김포레', group: '1조' },
+    { name: '이스트', group: '2조' },
+    { name: '박영희', group: '1조' },
+    { name: '최동훈', group: '1조' },
+    { name: '강민호', group: '2조' },
+    { name: '윤아람', group: '2조' },
+  ];
+
+  const handleSearchSubmit = () => {
+    if (searchCategory === '사람검색' || searchCategory === '통합검색') {
+      setIsPeopleSearchOpen(true);
+    }
+  };
+  
+  const baseMinimeList = ['/1.png', '/2.png'];
+  const minimeList = showAdminFeatures ? [...baseMinimeList, '/admin.png'] : baseMinimeList;
 
   // 관리자 권한 자동 부여 및 회원 정보 감시
   useEffect(() => {
@@ -78,6 +135,7 @@ export default function Portal() {
               displayName: u.displayName,
               photoURL: u.photoURL,
               isApproved: false,
+              dotori: 0,
               requestedAt: serverTimestamp(),
               minime: '/1.png'
             };
@@ -102,6 +160,24 @@ export default function Portal() {
     };
   }, [isAdminLoggedIn]);
 
+  // 임시 마이그레이션: 기존 DB에 남아있는 '최고관리자'를 '포레스트'로 변경
+  useEffect(() => {
+    const migrateAdminName = async () => {
+      try {
+        const q = query(collection(db, 'members'), where('email', '==', 'admin@system.internal'));
+        const snap = await getDocs(q);
+        snap.forEach(d => {
+          if (d.data().displayName === '최고관리자') {
+            updateDoc(doc(db, 'members', d.id), { displayName: '포레스트' });
+          }
+        });
+      } catch (e) {
+        console.log('Migration skipped:', e);
+      }
+    };
+    migrateAdminName();
+  }, []);
+
   // 관리자 모드일 때 승인 대기 명단 실시간 감시
   useEffect(() => {
     // 관리자 로그인 상태(UI)면 시도함. 실제 권한 부족시 error state로 출력됨
@@ -112,7 +188,10 @@ export default function Portal() {
 
     const q = query(collection(db, 'members'), where('isApproved', '==', false));
     const unsub = onSnapshot(q, (snapshot) => {
-      setPendingMembers(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      const allPending = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as any));
+      // 이메일이나 이름이 없는 비정상 계정(익명 유저 등) 필터링
+      const validPending = allPending.filter((m: any) => m.email || m.displayName);
+      setPendingMembers(validPending);
       setAdminListError(null);
     }, (err) => {
       // 권한 부족 시 콘솔에만 기록 (사용자에게 반복적인 에러 팝업 방지)
@@ -122,6 +201,146 @@ export default function Portal() {
 
     return () => unsub();
   }, [showAdminFeatures, user]);
+
+  // 쪽지 실시간 리스너 (일반 유저 + 관리자 'admin' receiverId 병합)
+  useEffect(() => {
+    if (!user) { setMessages([]); setUnreadCount(0); return; }
+
+    let userMsgs: any[] = [];
+    let adminMsgs: any[] = [];
+    const merge = () => {
+      // 중복 제거 후 병합
+      const all = [...userMsgs, ...adminMsgs.filter(a => !userMsgs.find(u => u.id === a.id))];
+      setMessages(all);
+      setUnreadCount(all.filter(m => !m.isRead && !m.isDeletedByReceiver).length);
+    };
+
+    const q1 = query(collection(db, 'messages'), where('receiverId', '==', user.uid));
+    const unsub1 = onSnapshot(q1, (snap) => {
+      userMsgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      merge();
+    }, (e) => console.log('Message listener (uid) error:', e.message));
+
+    // 관리자일 때: receiverId='admin' 인 쪽지도 수신
+    let unsub2 = () => {};
+    if (showAdminFeatures) {
+      const q2 = query(collection(db, 'messages'), where('receiverId', '==', 'admin'));
+      unsub2 = onSnapshot(q2, (snap) => {
+        adminMsgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        merge();
+      }, (e) => console.log('Message listener (admin) error:', e.message));
+    }
+
+    return () => { unsub1(); unsub2(); };
+  }, [user, showAdminFeatures]);
+
+  // 일촌 신청 실시간 리스너 + 로그인 직후 자동 팝업
+  useEffect(() => {
+    if (!user) { setPendingIlchonRequests([]); ilchonAutoPopupShownRef.current = false; return; }
+
+    let userReqs: any[] = [];
+    let adminReqs: any[] = [];
+    const merge = () => {
+      const all = [...userReqs, ...adminReqs.filter(a => !userReqs.find(u => u.id === a.id))];
+      setPendingIlchonRequests(all);
+      // 로그인 후 최초 1회, 신청이 있으면 자동 팝업
+      if (!ilchonAutoPopupShownRef.current && all.length > 0) {
+        ilchonAutoPopupShownRef.current = true;
+        setIsIlchonInboxOpen(true);
+      }
+    };
+
+    const q1 = query(
+      collection(db, 'ilchonRequests'),
+      where('receiverId', '==', user.uid),
+      where('status', '==', 'pending')
+    );
+    const unsub1 = onSnapshot(q1, (snap) => {
+      userReqs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      merge();
+    }, (e) => console.log('Ilchon request listener (uid) error:', e.message));
+
+    // 관리자일 때: receiverId='admin' 인 일촌 신청도 수신
+    let unsub2 = () => {};
+    if (showAdminFeatures) {
+      const q2 = query(
+        collection(db, 'ilchonRequests'),
+        where('receiverId', '==', 'admin'),
+        where('status', '==', 'pending')
+      );
+      unsub2 = onSnapshot(q2, (snap) => {
+        adminReqs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        merge();
+      }, (e) => console.log('Ilchon request listener (admin) error:', e.message));
+    }
+
+    return () => { unsub1(); unsub2(); };
+  }, [user, showAdminFeatures]);
+
+  // 내 일촌(승인됨) 실시간 리스너
+  useEffect(() => {
+    if (!user) {
+      setMyIlchonsSent([]);
+      setMyIlchonsReceived([]);
+      return;
+    }
+    const q1 = query(collection(db, 'ilchonRequests'), where('requesterId', '==', user.uid), where('status', '==', 'accepted'));
+    const q2 = query(collection(db, 'ilchonRequests'), where('receiverId', '==', user.uid), where('status', '==', 'accepted'));
+    
+    const unsub1 = onSnapshot(q1, (snap) => {
+      setMyIlchonsSent(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, (e) => console.log('Ilchon sent listener error:', e.message));
+    const unsub2 = onSnapshot(q2, (snap) => {
+      setMyIlchonsReceived(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, (e) => console.log('Ilchon received listener error:', e.message));
+    return () => { unsub1(); unsub2(); };
+  }, [user?.uid]);
+
+  const myIlchons = [...myIlchonsSent, ...myIlchonsReceived];
+
+  useEffect(() => {
+    // 가장 최근 승인된 멤버 1명 가져오기
+    const q = query(
+      collection(db, 'members'),
+      where('isApproved', '==', true),
+      orderBy('requestedAt', 'desc'),
+      limit(1)
+    );
+    const unsub = onSnapshot(q, (snap) => {
+      if (!snap.empty) {
+        setLatestNewcomer(snap.docs[0].data().displayName || '새로운');
+      }
+    }, (err) => {
+      console.warn("Error fetching latest newcomer:", err.message);
+      // 복합 인덱스가 없어서 에러가 발생할 경우를 대비한 폴백 로직
+      if (err.message.includes('index')) {
+        const fallbackQ = query(collection(db, 'members'), limit(20));
+        onSnapshot(fallbackQ, (fallbackSnap) => {
+          const approved = fallbackSnap.docs.map(d => d.data()).filter(d => d.isApproved);
+          // requestedAt 기준으로 내림차순 정렬 (클라이언트 단 처리)
+          approved.sort((a, b) => {
+            const timeA = a.requestedAt?.toMillis ? a.requestedAt.toMillis() : 0;
+            const timeB = b.requestedAt?.toMillis ? b.requestedAt.toMillis() : 0;
+            return timeB - timeA;
+          });
+          if (approved.length > 0) {
+            setLatestNewcomer(approved[0].displayName || '새로운');
+          }
+        });
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // 수련회 기대평 실시간 리스너
+  useEffect(() => {
+    const q = query(collection(db, 'retreatComments'), orderBy('createdAt', 'desc'), limit(20));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const comments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setRetreatComments(comments);
+    });
+    return () => unsub();
+  }, []);
 
   const approveMember = async (uid: string) => {
     try {
@@ -171,12 +390,12 @@ export default function Portal() {
               role: 'super_admin'
             });
             
-            const savedMinime = localStorage.getItem('admin_custom_minime') || '/1.png';
+            const savedMinime = localStorage.getItem('admin_custom_minime') || '/admin.png';
             const memberRef = doc(db, 'members', currentUser.uid);
             await setDoc(memberRef, {
               uid: currentUser.uid,
               email: 'admin@system.internal',
-              displayName: '최고관리자',
+              displayName: '포레스트',
               photoURL: savedMinime,
               isApproved: true,
               minime: savedMinime,
@@ -212,6 +431,70 @@ export default function Portal() {
       } else {
         alert(`로그인 중 오류가 발생했습니다: ${error.message}`);
       }
+    }
+  };
+
+  useEffect(() => {
+    if (window.Kakao && !window.Kakao.isInitialized()) {
+      window.Kakao.init('5470bb583a19e4747018f5a47d1334f3');
+    }
+  }, []);
+
+  const handleOpenMyBgm = () => {
+    const targetUserId = showAdminFeatures ? 'admin' : (user?.uid || 'admin');
+    navigate(`/minihompi/${targetUserId}`, { state: { tab: '쥬크박스' } });
+  };
+
+  const handleShareRetreatKakao = async () => {
+    const retreatUrl = window.location.origin;
+    let targetImageUrl = retreatPosterUrl;
+
+    if (!targetImageUrl) {
+      try {
+        const posterRef = ref(storage, 'public_assets/retreat_poster.png');
+        try {
+          targetImageUrl = await getDownloadURL(posterRef);
+        } catch (e) {
+          const res = await fetch('/retreat_poster.png');
+          const blob = await res.blob();
+          const snapshot = await uploadBytes(posterRef, blob);
+          targetImageUrl = await getDownloadURL(snapshot.ref);
+        }
+        setRetreatPosterUrl(targetImageUrl);
+      } catch (err) {
+        console.error("Poster URL error:", err);
+        targetImageUrl = 'https://images.unsplash.com/photo-1517457373958-b7bdd4587205?w=800';
+      }
+    }
+
+    if (window.Kakao && window.Kakao.Share) {
+      window.Kakao.Share.sendDefault({
+        objectType: 'feed',
+        content: {
+          title: '🌿 [FOREST3040] 2026 가을 수련회 초청',
+          description: '9월 11일(금)~13일(주일) 2박 3일 | 양평 블루룸스타 리조트!\n수련회 전체 일정 및 신청 정보를 확인해보세요 ✨',
+          imageUrl: targetImageUrl,
+          link: {
+            mobileWebUrl: retreatUrl,
+            webUrl: retreatUrl,
+          },
+        },
+        buttons: [
+          {
+            title: '수련회 소식 보기',
+            link: {
+              mobileWebUrl: retreatUrl,
+              webUrl: retreatUrl,
+            },
+          },
+        ],
+      });
+    } else {
+      navigator.clipboard.writeText(retreatUrl).then(() => {
+        alert('수련회 초청 링크가 클립보드에 복사되었습니다!');
+      }).catch(() => {
+        alert(`수련회 링크: ${retreatUrl}`);
+      });
     }
   };
 
@@ -259,6 +542,7 @@ export default function Portal() {
 
   return (
     <div className="min-h-screen bg-white font-['Dotum', '돋움', sans-serif] text-[#333] text-[12px] pb-10">
+
       {/* 최상단 네비게이션 */}
       <div className="border-b border-gray-200 bg-[#f9f9f9]">
         <div className="max-w-[980px] mx-auto flex justify-between items-center py-1.5 text-[11px] text-gray-500">
@@ -279,49 +563,81 @@ export default function Portal() {
       </div>
 
       {/* 헤더 영역 (검색창, 메뉴) */}
-      <div className="max-w-[980px] mx-auto pt-6 pb-3 flex items-center justify-between border-b-[3px] border-[#ff6600]">
+      <div className="max-w-[980px] mx-auto pt-6 pb-3 flex flex-col md:flex-row items-center justify-between border-b-[3px] border-[#ff6600] px-2 md:px-0 gap-4 md:gap-0">
         
         {/* 로고 */}
-        <div className="flex flex-col items-center gap-1 cursor-pointer" onClick={() => navigate('/')}>
-          <div className="w-[64px] h-[64px] bg-[#ff6600] rounded-full flex items-center justify-center text-white text-3xl font-bold shadow-inner">
+        <div 
+          className="flex flex-col items-center gap-1 cursor-pointer select-none" 
+          onClick={() => {
+            const newCount = logoClickCount + 1;
+            setLogoClickCount(newCount);
+            if (newCount === 5) {
+              setIsEasterEggOpen(true);
+              setLogoClickCount(0); // reset
+            } else if (newCount > 5 || newCount === 0) {
+               navigate('/');
+            }
+          }}
+        >
+          <div className="w-[64px] h-[64px] bg-[#ff6600] rounded-full flex items-center justify-center text-white text-3xl font-bold shadow-inner transition-transform active:scale-95">
             ☻
           </div>
           <div className="font-black text-[15px] text-[#333] tracking-tighter">FOREST<span className="text-[#ff6600]">3040</span></div>
         </div>
 
         {/* 중앙 검색 영역 */}
-        <div className="flex-1 px-8">
-          <div className="flex items-center gap-5 mb-3 text-[13px] font-bold text-[#333]">
+        <div className="flex-1 w-full md:w-auto px-4 md:px-8">
+          <div className="flex items-center justify-center md:justify-start gap-5 mb-3 text-[13px] font-bold text-[#333]">
             <span className="text-[#ff6600] cursor-pointer">미니홈피</span>
-            <span className="cursor-pointer hover:underline">블로그</span>
-            <span className="cursor-pointer hover:underline">클럽</span>
-            <span className="cursor-pointer hover:underline">선물가게</span>
-            <span className="cursor-pointer hover:underline">뮤직</span>
-            <span className="cursor-pointer hover:underline">동영상</span>
+            <span className="cursor-pointer hover:underline" onClick={() => {
+              setActiveNoticeTab('전체');
+              noticeAreaRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }}>뉴스</span>
+            <span className="cursor-pointer hover:underline font-bold text-[#ff6600]" onClick={() => navigate('/gift-shop')}>선물가게</span>
+            <span className="cursor-pointer hover:underline" onClick={() => setIsVideoModalOpen(true)}>수련회 동영상</span>
           </div>
-          <div className="flex items-center">
-            <div className="border-[3px] border-[#ff3300] flex w-[420px] rounded-[3px] overflow-hidden">
-              <select className="px-2 py-1.5 outline-none border-r border-gray-300 text-gray-600 bg-white font-bold">
+          <div className="flex items-center justify-center md:justify-start">
+            <div className="border-[3px] border-[#ff3300] flex w-full md:w-[420px] rounded-[3px] overflow-hidden">
+              <select
+                className="px-2 py-1.5 outline-none border-r border-gray-300 text-gray-600 bg-white font-bold"
+                value={searchCategory}
+                onChange={(e) => setSearchCategory(e.target.value)}
+              >
                 <option>통합검색</option>
                 <option>사람검색</option>
               </select>
-              <input type="text" className="flex-1 px-3 outline-none font-bold text-[#ff3300]" />
-              <button className="bg-[#ff3300] text-white px-5 py-1.5 font-bold text-[14px]">검색</button>
+              <input
+                type="text"
+                className="flex-1 px-3 outline-none font-bold text-[#ff3300]"
+                placeholder="검색어를 입력하세요"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
+              />
+              <button
+                onClick={handleSearchSubmit}
+                className="bg-[#ff3300] text-white px-5 py-1.5 font-bold text-[14px] hover:brightness-110 transition-all"
+              >
+                검색
+              </button>
             </div>
-            <div className="ml-4 text-gray-500 font-bold text-[12px] flex items-center gap-1 cursor-pointer hover:underline">
+            <div
+              className="ml-4 text-gray-500 font-bold text-[12px] flex items-center gap-1 cursor-pointer hover:underline"
+              onClick={() => { setSearchCategory('사람검색'); setIsPeopleSearchOpen(true); }}
+            >
               <span className="text-[#ff3300]">🔍 사람검색</span>
             </div>
           </div>
         </div>
         
         {/* 우측 상단 배너 */}
-        <div className="w-[200px] cursor-pointer">
-          <img src="https://picsum.photos/seed/adbanner/200/70" alt="ad" className="border border-gray-200" />
+        <div className="w-full md:w-[200px] cursor-pointer flex justify-center mt-2 md:mt-0">
+          <img src="https://picsum.photos/seed/adbanner/200/70" alt="ad" className="border border-gray-200 hidden md:block" />
         </div>
       </div>
 
       {/* 메인 콘텐츠 3단 그리드 */}
-      <div className="max-w-[980px] mx-auto mt-4 grid grid-cols-[210px_1fr_240px] gap-4">
+      <div className="max-w-[980px] mx-auto mt-4 flex flex-col md:grid md:grid-cols-[210px_1fr_240px] gap-4 px-2 md:px-0">
         
         {/* 왼쪽 컬럼 (로그인 박스 & 메뉴) */}
         <div>
@@ -374,11 +690,13 @@ export default function Portal() {
       )}
 
       {/* 헤더 */}
-                <div className="flex justify-between items-center mb-1">
-                  <span className="font-bold text-[12px] text-[#333]">{showAdminFeatures ? '포레스트(관리자)' : user?.displayName || '게스트'}님</span>
-                  <div className="flex gap-1">
-                    <span className="text-[10px] text-gray-500 hover:underline cursor-pointer">내 정보수정</span>
-                    <button onClick={handleLogout} className="text-[10px] border border-gray-300 bg-white px-1 py-px text-gray-500 hover:bg-gray-50">로그아웃</button>
+                <div className="flex justify-between items-center mb-1 gap-1 min-w-0">
+                  <span className="font-bold text-[12px] text-[#333] truncate whitespace-nowrap" title={showAdminFeatures ? '포레스트(관리자)' : user?.displayName || '게스트'}>
+                    {showAdminFeatures ? '포레스트(관리자)' : user?.displayName || '게스트'}님
+                  </span>
+                  <div className="flex gap-1 shrink-0">
+                    <span className="text-[10px] text-gray-500 hover:underline cursor-pointer whitespace-nowrap">내 정보수정</span>
+                    <button onClick={handleLogout} className="text-[10px] border border-gray-300 bg-white px-1 py-px text-gray-500 hover:bg-gray-50 whitespace-nowrap">로그아웃</button>
                   </div>
                 </div>
 
@@ -388,7 +706,9 @@ export default function Portal() {
                   <span className="text-gray-300">|</span>
                   <span>메일 <span className="text-[#ff6600]">0</span></span>
                   <span className="text-gray-300">|</span>
-                  <span>쪽지 <span className="text-[#ff6600]">0</span></span>
+                  <button onClick={() => setIsInboxOpen(true)} className="hover:underline">
+                    쪽지 <span className={unreadCount > 0 ? 'text-[#ff6600] animate-pulse' : 'text-[#ff6600]'}>{unreadCount}</span>
+                  </button>
                 </div>
 
                 {/* 미니미 및 주요 활동 정보 */}
@@ -429,7 +749,12 @@ export default function Portal() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="w-[55px] shrink-0">일촌신청</span> 
-                      <span className="text-[#ff6600] font-bold">0</span>
+                      <button
+                        onClick={() => pendingIlchonRequests.length > 0 && setIsIlchonInboxOpen(true)}
+                        className={pendingIlchonRequests.length > 0 ? 'text-[#ff6600] font-bold hover:underline cursor-pointer' : 'text-[#ff6600] font-bold'}
+                      >
+                        {pendingIlchonRequests.length}
+                      </button>
                     </div>
                     <div className="flex items-center gap-1.5 mb-1">
                       <span className="w-[55px] shrink-0 text-[#aaa]">초대</span> 
@@ -440,9 +765,12 @@ export default function Portal() {
                     <div className="flex items-center gap-2 mt-1 border-t border-gray-100 pt-1.5">
                       <div className="flex items-center gap-1">
                         <span className="text-[14px]">🌰</span>
-                        <span className="text-[#ff6600] font-bold">0</span>
+                        <span className="text-[#ff6600] font-bold">{memberInfo?.dotori ?? 0}</span>
                       </div>
-                      <button className="border border-gray-300 bg-white px-1 py-0.5 text-[10px] text-gray-600 rounded-sm hover:bg-gray-50 flex items-center justify-center font-bold">
+                      <button 
+                        onClick={() => setIsRechargeOpen(true)}
+                        className="border border-gray-300 bg-white px-1 py-0.5 text-[10px] text-gray-600 rounded-sm hover:bg-gray-50 flex items-center justify-center font-bold"
+                      >
                         충전
                       </button>
                     </div>
@@ -524,27 +852,61 @@ export default function Portal() {
                         <div className="text-[9px] text-gray-300">새로운 지체가 가입하면 여기에 나타납니다.</div>
                       </div>
                     )}
+
+                  {/* 전체 회원 관리 버튼 */}
+                  <button
+                    onClick={() => setIsMemberManageOpen(true)}
+                    className="w-full mt-2 border border-[#ff6600]/30 bg-[#fff8f4] hover:bg-[#fff0e6] text-[#ff6600] font-bold text-[11px] py-1.5 rounded-sm flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Users size={12} />
+                    전체 회원 관리
+                  </button>
                   </div>
                 )}
 
                 {/* 하단 유틸 메뉴 */}
                 <div className="flex justify-between items-center text-[10px] text-gray-500 mb-2 px-1 border-t border-gray-200 pt-2">
-                   <button className="hover:underline flex items-center gap-1 font-bold text-gray-600">
-                    <ListMusic size={11} className="text-gray-400" />
+                   <button 
+                    onClick={handleOpenMyBgm}
+                    className="hover:underline flex items-center gap-1 font-bold text-gray-600 cursor-pointer"
+                    title="내 쥬크박스로 이동"
+                  >
+                    <ListMusic size={11} className="text-[#3eb3c7]" />
                     내 BGM앨범
                   </button>
                   <span className="text-gray-300">|</span>
-                  <button className="hover:underline flex items-center gap-1 font-bold text-gray-600">
-                    <span className="bg-[#3eb3c7] rounded-full w-3 h-3 flex items-center justify-center text-[8px] text-white">📧</span>
-                    문자보내기
+                  <button 
+                    onClick={handleShareRetreatKakao}
+                    className="hover:underline flex items-center gap-1 font-bold text-gray-600 cursor-pointer"
+                    title="카카오톡으로 수련회 소식 공유하기"
+                  >
+                    <img src="https://upload.wikimedia.org/wikipedia/commons/e/e3/KakaoTalk_logo.svg" alt="K" className="w-3.5 h-3.5" />
+                    수련회 공유
                   </button>
                 </div>
 
-                {/* 바로가기 드롭다운 */}
-                <select className="w-full border border-gray-300 text-[11px] p-1 text-gray-600 outline-none hover:border-gray-400">
-                  <option>바로가기</option>
-                  <option>내 블로그</option>
-                  <option>내 클럽</option>
+                {/* 일촌 파도타기 드롭다운 */}
+                <select 
+                  className="w-full border border-gray-300 text-[11px] p-1 text-gray-600 outline-none hover:border-gray-400 cursor-pointer"
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      navigate(`/minihompi/${e.target.value}`);
+                    }
+                  }}
+                  defaultValue=""
+                >
+                  <option value="">★일촌 파도타기</option>
+                  {myIlchons.map((il: any) => {
+                    const isRequester = il.requesterId === user?.uid;
+                    const friendName = isRequester ? il.receiverName : il.requesterName;
+                    const friendIlchonName = isRequester ? il.receiverIlchonName : il.requesterIlchonName;
+                    const friendId = isRequester ? il.receiverId : il.requesterId;
+                    return (
+                      <option key={il.id} value={friendId}>
+                        {friendName} ({friendIlchonName})
+                      </option>
+                    );
+                  })}
                 </select>
 
               </div>
@@ -625,69 +987,375 @@ export default function Portal() {
               </div>
             </div>
             <div className="bg-[#f9f9f9] border-t border-gray-300 p-2 text-center text-[11px] font-bold text-gray-500 cursor-pointer hover:text-[#ff6600]">
-              ▶ 선물가게 바로가기
+              <span className="cursor-pointer" onClick={() => navigate('/gift-shop')}>▶ 선물가게 바로가기</span>
             </div>
           </div>
+          
+          {/* 사전등록 명단 보기 버튼 (기능 4) */}
+          <button
+            onClick={() => setIsRegListOpen(true)}
+            className="w-full mt-4 bg-gradient-to-b from-[#fff] to-[#f0f0f0] border border-[#dcdcdc] text-[#333] font-bold text-[11px] py-2 rounded shadow-sm hover:brightness-95 flex items-center justify-center gap-2 transition-all"
+          >
+            <span className="text-[14px]">📝</span> 수련회 사전등록 명단 보기
+          </button>
         </div>
 
         {/* 중앙 컬럼 (대형 배너 & 뉴스) */}
         <div className="flex flex-col gap-4">
           
           {/* 최상단 프로모션 배너 */}
-          <div className="border-[3px] border-[#ff3300] bg-[#fff6f6] h-[100px] flex justify-between items-center px-6 relative cursor-pointer group overflow-hidden">
-            <div className="absolute right-0 top-0 bottom-0 w-[200px] bg-[url('https://picsum.photos/seed/dance/300/100')] bg-cover opacity-50"></div>
-            <div className="relative z-10">
-              <h2 className="text-[22px] font-black text-[#ff3300] tracking-tighter mb-1">겨울수련회 사전등록 오픈!</h2>
-              <p className="text-[13px] font-bold text-[#333]">12.15 ~ 12.16 등록하고 도토리 50개 즉시지급 받자!!</p>
-            </div>
-            <div className="relative z-10 w-[70px] h-[70px] bg-[#ff3300] text-white rounded-full flex items-center justify-center font-bold shadow-lg group-hover:scale-105 transition-transform">
-              GO!
+          <div 
+            className="border-[3px] border-[#ff3300] bg-[#fff6f6] flex justify-between items-center p-3 relative cursor-pointer group overflow-hidden rounded-sm shadow-sm"
+            onClick={() => window.open('https://docs.google.com/forms/d/e/1FAIpQLSdCAcgJtAx68RzmsNpNmpoYIzbGGKO_Iwvm6TA7taX8RMxWCA/viewform', '_blank')}
+          >
+            <div className="flex gap-4 items-center relative z-10 w-full">
+              <img src="/retreat_poster.png" alt="수련회 포스터" className="w-[75px] h-[95px] object-cover rounded border border-[#ff3300]/30 shadow-sm shrink-0" />
+              <div className="flex-1">
+                <span className="bg-[#ff3300] text-white text-[9px] font-bold px-1.5 py-0.5 rounded-sm mb-1 inline-block">사전등록 진행 중</span>
+                <h2 className="text-[18px] font-black text-[#ff3300] tracking-tighter">가을수련회 사전등록 오픈!</h2>
+                <p className="text-[11px] font-bold text-[#333]">9월 11일(금)~13일(주일) 2박3일 | 양평 블룸비스타 리조트</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">회복을 넘어 성장이 있는 자리로 여러분을 초대합니다 ✨</p>
+              </div>
+              <div className="shrink-0 w-[50px] h-[50px] bg-[#ff3300] text-white rounded-full flex items-center justify-center font-bold shadow-md group-hover:scale-105 transition-transform text-[13px]">
+                GO!
+              </div>
             </div>
           </div>
 
           {/* 슬라이드 배너 영역 */}
           <div className="border border-gray-300 h-[140px] flex overflow-hidden cursor-pointer">
-            <div className="flex-1 bg-gradient-to-r from-[#4facfe] to-[#00f2fe] p-5 flex flex-col justify-center">
+            <div 
+              className="flex-1 bg-gradient-to-r from-[#4facfe] to-[#00f2fe] p-5 flex flex-col justify-center hover:brightness-105"
+              onClick={() => {
+                setActiveNoticeTab('수련회');
+                setExpandedNoticeId('schedule');
+                noticeAreaRef.current?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            >
               <span className="bg-white/20 text-white w-max px-2 py-0.5 text-[10px] font-bold mb-2">포레스트 TODAY 이벤트</span>
-              <h3 className="text-white text-xl font-bold mb-1">오늘을 위해 준비했어</h3>
-              <p className="text-white text-[12px] opacity-90">일촌 파도타기로 새 지체를 만나보세요</p>
+              <h3 className="text-white text-xl font-bold mb-1">수련회 타임테이블 전격 공개!</h3>
+              <p className="text-white text-[12px] opacity-90">2박 3일간의 꽉 찬 일정을 확인하세요</p>
             </div>
-            <div className="w-[180px] bg-[url('https://picsum.photos/seed/deco/180/140')] bg-cover"></div>
+            <div 
+              className="w-[180px] bg-[url('https://picsum.photos/seed/deco/180/140')] bg-cover hover:brightness-110"
+              onClick={() => setRetreatModalContent('map')}
+              title="리조트 약도 보기"
+            >
+              <div className="w-full h-full bg-black/30 flex items-center justify-center">
+                <span className="text-white font-bold text-[12px] text-center drop-shadow-md">블룸비스타 리조트<br/>어디까지 가봤니?</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 수련회 기대평 티커 */}
+          <div className="border border-[#ff6600] bg-[#fffaf5] p-2 mt-1 flex items-center gap-3 shadow-sm rounded-sm">
+            <style>{`
+              @keyframes ticker {
+                0% { transform: translateX(100%); }
+                100% { transform: translateX(-100%); }
+              }
+            `}</style>
+            <div className="font-bold text-[#ff6600] text-[12px] whitespace-nowrap shrink-0">기대평 남기기 💬</div>
+            <div className="flex-1 overflow-hidden relative h-5">
+              <div 
+                className="whitespace-nowrap text-[11px] text-gray-700 leading-5" 
+                style={{ animation: 'ticker 20s linear infinite' }}
+              >
+                {retreatComments.length > 0 ? retreatComments.map(c => (
+                  <span key={c.id} className="mr-8">
+                    <span className="font-bold text-[#333] mr-1">{c.authorName}:</span>
+                    {c.text}
+                  </span>
+                )) : <span>아직 기대평이 없습니다. 첫 번째 기대평을 남겨주세요!</span>}
+              </div>
+            </div>
+            <div className="flex gap-1 shrink-0">
+              <input 
+                type="text" 
+                className="border border-gray-300 px-1.5 py-0.5 text-[11px] outline-none w-[120px]" 
+                placeholder="한 줄 평 쓰기..."
+                value={newCommentText}
+                onChange={(e) => setNewCommentText(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter' && newCommentText.trim()) {
+                    if (!user && !isAdminLoggedIn) {
+                      alert('로그인 후 이용 가능합니다.');
+                      return;
+                    }
+                    try {
+                      await addDoc(collection(db, 'retreatComments'), {
+                        text: newCommentText.trim(),
+                        authorName: user?.displayName || '포레스트',
+                        createdAt: serverTimestamp()
+                      });
+                      setNewCommentText('');
+                    } catch (err) {
+                      console.error(err);
+                      alert('등록 중 오류가 발생했습니다.');
+                    }
+                  }
+                }}
+              />
+              <button 
+                className="bg-[#ff6600] text-white px-2 py-0.5 text-[11px] font-bold"
+                onClick={async () => {
+                  if (!newCommentText.trim()) return;
+                  if (!user && !isAdminLoggedIn) {
+                    alert('로그인 후 이용 가능합니다.');
+                    return;
+                  }
+                  try {
+                    await addDoc(collection(db, 'retreatComments'), {
+                      text: newCommentText.trim(),
+                      authorName: user?.displayName || '포레스트',
+                      createdAt: serverTimestamp()
+                    });
+                    setNewCommentText('');
+                  } catch (err) {
+                    console.error(err);
+                    alert('등록 중 오류가 발생했습니다.');
+                  }
+                }}
+              >
+                등록
+              </button>
+            </div>
           </div>
 
           {/* 뉴스 & 새소식 보드 */}
-          <div className="border border-gray-300 p-4 bg-white mt-1">
+          <div ref={noticeAreaRef} className="border border-gray-300 p-4 bg-white mt-1 min-h-[220px]">
             <div className="flex justify-between items-end mb-3 border-b-2 border-[#555] pb-1">
-              <div className="font-bold text-[14px]">시냇가푸른나무교회 소식</div>
+              <div className="font-bold text-[14px]">FOREST3040 소식</div>
               <div className="text-[11px] flex gap-3 text-gray-500 font-bold">
-                <span className="text-[#333]">종합</span>
-                <span className="hover:underline cursor-pointer">청년부</span>
-                <span className="hover:underline cursor-pointer">예배</span>
-                <span className="hover:underline cursor-pointer">선교</span>
+                <span className={`cursor-pointer ${activeNoticeTab === '종합' ? 'text-[#333] border-b border-[#333]' : 'hover:underline'}`} onClick={() => setActiveNoticeTab('종합')}>종합</span>
+                <span className={`cursor-pointer ${activeNoticeTab === '모임' ? 'text-[#333] border-b border-[#333]' : 'hover:underline'}`} onClick={() => setActiveNoticeTab('모임')}>모임</span>
+                <span className={`cursor-pointer ${activeNoticeTab === '나눔' ? 'text-[#333] border-b border-[#333]' : 'hover:underline'}`} onClick={() => setActiveNoticeTab('나눔')}>나눔</span>
+                <span className={`cursor-pointer ${activeNoticeTab === '수련회' ? 'text-[#ff3300] border-b border-[#ff3300]' : 'hover:underline text-[#ff3300]'}`} onClick={() => setActiveNoticeTab('수련회')}>수련회</span>
               </div>
             </div>
-            <ul className="space-y-[7px] text-[12px] text-[#333]">
-              <li className="flex gap-2 items-center hover:cursor-pointer group">
-                <span className="text-white bg-gray-400 text-[9px] px-1 py-0.5">공지</span>
-                <span className="group-hover:underline">돌아오는 주일 셀 편성 결과 안내 (11월부터 적용)</span>
-              </li>
-              <li className="flex gap-2 items-center hover:cursor-pointer group">
-                <span className="text-white bg-red-400 text-[9px] px-1 py-0.5">HOT</span>
-                <span className="group-hover:underline font-bold text-[#ff3300]">수련회 신청 시작, 조기 마감 주의!</span>
-              </li>
-              <li className="flex gap-2 items-center hover:cursor-pointer group">
-                <span className="text-white bg-gray-400 text-[9px] px-1 py-0.5">보도</span>
-                <span className="group-hover:underline text-gray-600">"청년의 때에 창조주를 기억하라" - 주일 설교 요약</span>
-              </li>
-              <li className="flex gap-2 items-center hover:cursor-pointer group">
-                <span className="text-white bg-gray-400 text-[9px] px-1 py-0.5">안내</span>
-                <span className="group-hover:underline text-gray-600">수련회 조별 회식비 지원 공지 (영수증 필수)</span>
-              </li>
-              <li className="flex gap-2 items-center hover:cursor-pointer group">
-                <span className="text-white bg-[#5a8ba8] text-[9px] px-1 py-0.5">모임</span>
-                <span className="group-hover:underline text-gray-600">포레스트 3040 미니홈피 오픈 기념 치킨 파티</span>
-              </li>
-            </ul>
+            {activeNoticeTab === '수련회' ? (
+              <div className="space-y-[2px]">
+                {/* 수련회 공식 포스터/초대장 */}
+                <div className="border border-gray-200 rounded-sm overflow-hidden mb-1">
+                  <div 
+                    className="flex gap-2 items-center cursor-pointer bg-[#fff6f6] p-1.5 hover:bg-[#ffebeb]"
+                    onClick={() => setExpandedNoticeId(expandedNoticeId === 'poster' ? null : 'poster')}
+                  >
+                    <span className="text-white bg-[#ff3300] text-[9px] font-bold px-1 py-0.5">초대장</span>
+                    <span className="font-bold text-[#ff3300] text-[12px] flex-1">가을 수련회 공식 초대장 (포스터) 💌</span>
+                    <span className="text-gray-400 text-[10px]">{expandedNoticeId === 'poster' ? '▲' : '▼'}</span>
+                  </div>
+                  {expandedNoticeId === 'poster' && (
+                    <div className="p-3 bg-white text-center border-t border-gray-200 flex flex-col items-center">
+                      <img 
+                        src="/retreat_poster.png" 
+                        alt="가을 수련회 공식 초대장" 
+                        className="max-w-[440px] w-full rounded-sm shadow-md border border-gray-200" 
+                      />
+                    </div>
+                  )}
+                </div>
+                {/* 수련회 탭 내용 (아코디언) */}
+                <div className="border border-gray-200 rounded-sm overflow-hidden mb-1">
+                  <div 
+                    className="flex gap-2 items-center cursor-pointer bg-gray-50 p-1.5 hover:bg-gray-100"
+                    onClick={() => setExpandedNoticeId(expandedNoticeId === 'schedule' ? null : 'schedule')}
+                  >
+                    <span className="text-white bg-red-400 text-[9px] px-1 py-0.5">필독</span>
+                    <span className="font-bold text-[#333] text-[12px] flex-1">이번 가을 수련회 전체 일정표 안내</span>
+                    <span className="text-gray-400 text-[10px]">{expandedNoticeId === 'schedule' ? '▲' : '▼'}</span>
+                  </div>
+                  {expandedNoticeId === 'schedule' && (
+                    <div className="p-3 bg-white text-[11px] text-gray-600 border-t border-gray-200 overflow-x-auto">
+                      <table className="w-full border-collapse text-[10px] leading-tight">
+                        <thead>
+                          <tr>
+                            <th className="border border-gray-300 bg-[#e8f4f8] px-1 py-1 text-center font-bold text-[#333] w-[50px]">시간</th>
+                            <th className="border border-gray-300 bg-[#fff2cc] px-1 py-1 text-center font-bold text-[#333]">1일차 9/11(금)</th>
+                            <th className="border border-gray-300 bg-[#d9f2d9] px-1 py-1 text-center font-bold text-[#333]">2일차 9/12(토)</th>
+                            <th className="border border-gray-300 bg-[#fce4ec] px-1 py-1 text-center font-bold text-[#333]">3일차 9/13(주일)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">7:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]" rowSpan={2}>아침 선택 프로그램<br/><span className="text-[9px] text-gray-500">나이테 산책(러닝) / 포레스트 모닝(보이는라디오 QT)</span></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center">기상 및 짐정리</td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">8:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center">조별 브런치 타임<br/><span className="text-[9px] text-gray-500">(간편식 조식)</span></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">9:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]">아침식사 및 휴식</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center">체크아웃</td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">10:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]" rowSpan={2}>주제 프로그램 ①<br/><span className="text-[9px] text-gray-500">(원데이클래스/재능나눔 → 사전신청)</span></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center font-bold text-[#c62828]">주일예배</td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">11:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center">단체사진</td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">12:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]">점심식사 / 낮잠 / 휴식</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center text-[#1565c0] font-bold">파송 - 나이테 하나를 새기고, 세상으로!</td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">13:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">14:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]" rowSpan={2}>주제 프로그램 ②<br/><span className="text-[9px] text-gray-500">(공동체 액티비티)</span></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">15:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#fffde7]">등록 및 입실<br/><span className="text-[9px] text-gray-500">(접수 / 방배정 / 웰컴키트)</span></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">16:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">17:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]">이동 및 정비</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">18:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#fffde7]">저녁식사</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]">저녁식사</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">19:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#fffde7] font-bold" rowSpan={2}>첫째날 저녁집회<br/><span className="text-[9px] text-gray-500 font-normal">(담임목사님)</span></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0] font-bold" rowSpan={2}>둘째날 저녁집회<br/><span className="text-[9px] text-gray-500 font-normal">(한정호 목사님)</span></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">20:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">21:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#fffde7]">개인정비 및 취침</td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]">개인정비 및 취침</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">22:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5 text-center bg-[#f0faf0]">유퇴모임 + 야식</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                          <tr>
+                            <td className="border border-gray-300 bg-gray-50 px-1 py-0.5 text-center font-bold">23:00</td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                            <td className="border border-gray-300 px-1 py-0.5"></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                <div className="border border-gray-200 rounded-sm overflow-hidden mb-1">
+                  <div 
+                    className="flex gap-2 items-center cursor-pointer bg-gray-50 p-1.5 hover:bg-gray-100"
+                    onClick={() => setExpandedNoticeId(expandedNoticeId === 'checklist' ? null : 'checklist')}
+                  >
+                    <span className="text-white bg-gray-400 text-[9px] px-1 py-0.5">안내</span>
+                    <span className="font-bold text-[#333] text-[12px] flex-1">수련회 필수 준비물 체크리스트 🎒</span>
+                    <span className="text-gray-400 text-[10px]">{expandedNoticeId === 'checklist' ? '▲' : '▼'}</span>
+                  </div>
+                  {expandedNoticeId === 'checklist' && (
+                    <div className="p-3 bg-white text-[11px] text-gray-600 border-t border-gray-200 flex flex-col gap-1">
+                      <label><input type="checkbox" className="mr-1"/> 개인 세면도구 (칫솔, 치약, 수건 2장)</label>
+                      <label><input type="checkbox" className="mr-1"/> 여벌 옷 및 편한 운동화</label>
+                      <label><input type="checkbox" className="mr-1"/> 개인 성경책 (어플 가능) 및 필기도구</label>
+                      <label><input type="checkbox" className="mr-1"/> 개인 상비약</label>
+                    </div>
+                  )}
+                </div>
+
+                <div className="border border-gray-200 rounded-sm overflow-hidden mb-1">
+                  <div 
+                    className="flex gap-2 items-center cursor-pointer bg-gray-50 p-1.5 hover:bg-gray-100"
+                    onClick={() => setExpandedNoticeId(expandedNoticeId === 'groups' ? null : 'groups')}
+                  >
+                    <span className="text-white bg-blue-400 text-[9px] px-1 py-0.5">결과</span>
+                    <span className="font-bold text-[#333] text-[12px] flex-1">두구두구! 가을 수련회 조 편성 결과 발표!</span>
+                    <span className="text-gray-400 text-[10px]">{expandedNoticeId === 'groups' ? '▲' : '▼'}</span>
+                  </div>
+                  {expandedNoticeId === 'groups' && (
+                    <div className="p-3 bg-white text-[11px] text-gray-600 border-t border-gray-200">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="border border-blue-100 p-2 bg-blue-50/50">
+                          <div className="font-bold text-blue-600 mb-1">1조 (조장: 김포레)</div>
+                          이철수, 박영희, 최동훈, 정지아
+                        </div>
+                        <div className="border border-green-100 p-2 bg-green-50/50">
+                          <div className="font-bold text-green-600 mb-1">2조 (조장: 이스트)</div>
+                          강민호, 조수진, 임현우, 윤아람
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                
+                <div className="border border-gray-200 rounded-sm overflow-hidden">
+                  <div className="flex gap-2 items-center cursor-pointer bg-gray-50 p-1.5 hover:bg-gray-100">
+                    <span className="text-white bg-[#5a8ba8] text-[9px] px-1 py-0.5">모집</span>
+                    <span className="font-bold text-[#333] text-[12px] flex-1">수련회 찬양팀 / 자원봉사자 모집 중</span>
+                  </div>
+                </div>
+
+              </div>
+            ) : (
+              <ul className="space-y-[7px] text-[12px] text-[#333]">
+                <li className="flex gap-2 items-center hover:cursor-pointer group">
+                  <span className="text-white bg-gray-400 text-[9px] px-1 py-0.5">공지</span>
+                  <span className="group-hover:underline">이번 주일 FOREST3040 전체 모임 안내 (오후 2시)</span>
+                </li>
+                <li className="flex gap-2 items-center hover:cursor-pointer group" onClick={() => setActiveNoticeTab('수련회')}>
+                  <span className="text-white bg-red-400 text-[9px] px-1 py-0.5">HOT</span>
+                  <span className="group-hover:underline font-bold text-[#ff3300]">가을 수련회 사전등록 혜택, 이번 주 마감!</span>
+                </li>
+                <li className="flex gap-2 items-center hover:cursor-pointer group">
+                  <span className="text-white bg-[#4caf50] text-[9px] px-1 py-0.5">나눔</span>
+                  <span className="group-hover:underline text-gray-600">"요즘 우리의 고민" - 직장과 신앙 사이 (칼럼)</span>
+                </li>
+                <li className="flex gap-2 items-center hover:cursor-pointer group">
+                  <span className="text-white bg-gray-400 text-[9px] px-1 py-0.5">안내</span>
+                  <span className="group-hover:underline text-gray-600">9월 신규 셀(목장) 편성 및 리더 오리엔테이션</span>
+                </li>
+                <li className="flex gap-2 items-center hover:cursor-pointer group">
+                  <span className="text-white bg-[#5a8ba8] text-[9px] px-1 py-0.5">모임</span>
+                  <span className="group-hover:underline text-gray-600">3040 등산 동호회 '산오름' 첫 산행 후기 📸</span>
+                </li>
+              </ul>
+            )}
           </div>
         </div>
 
@@ -704,59 +1372,280 @@ export default function Portal() {
               </div>
             </div>
             <div className="p-2.5 flex flex-col gap-[5px] text-[12px]">
-              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer">
-                <div className="flex gap-2 w-full"><span className="text-[#ff3300] font-bold w-[12px]">1</span><span className="hover:underline">겨울 수련회</span></div>
+              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => setRetreatModalContent('food')}>
+                <div className="flex gap-2 w-full"><span className="text-[#ff3300] font-bold w-[12px]">1</span><span className="hover:underline">오늘의 식단</span></div>
                 <span className="text-[#ff3300] text-[9px] w-[20px] text-right">▲ 24</span>
               </div>
-              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer">
-                <div className="flex gap-2 w-full"><span className="text-[#ff3300] font-bold w-[12px]">2</span><span className="hover:underline">찬양팀 라인업</span></div>
+              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => { setActiveNoticeTab('수련회'); setExpandedNoticeId('groups'); noticeAreaRef.current?.scrollIntoView({ behavior: 'smooth' }); }}>
+                <div className="flex gap-2 w-full"><span className="text-[#ff3300] font-bold w-[12px]">2</span><span className="hover:underline">조편성 결과</span></div>
+                <span className="text-[#ff3300] text-[9px] w-[20px] text-right">▲ 18</span>
+              </div>
+              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => setRetreatModalContent('praise')}>
+                <div className="flex gap-2 w-full"><span className="text-gray-500 font-bold w-[12px]">3</span><span className="hover:underline">찬양팀 라인업</span></div>
                 <span className="text-gray-400 text-[9px] w-[20px] text-right">-</span>
               </div>
-              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer">
-                <div className="flex gap-2 w-full"><span className="text-gray-500 font-bold w-[12px]">3</span><span className="hover:underline">수련회 회비</span></div>
+              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => setRetreatModalContent('fee')}>
+                <div className="flex gap-2 w-full"><span className="text-gray-500 font-bold w-[12px]">4</span><span className="hover:underline">수련회 회비</span></div>
                 <span className="text-[#ff3300] text-[9px] w-[20px] text-right">▲ 12</span>
               </div>
-              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer">
-                <div className="flex gap-2 w-full"><span className="text-gray-500 font-bold w-[12px]">4</span><span className="hover:underline">조편성 결과</span></div>
+              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer" onClick={() => setActiveNoticeTab('수련회')}>
+                <div className="flex gap-2 w-full"><span className="text-gray-500 font-bold w-[12px]">5</span><span className="hover:underline">겨울 수련회</span></div>
                 <span className="text-[#333] text-[9px] w-[20px] text-right">▼ 5</span>
-              </div>
-              <div className="flex justify-between items-center hover:bg-gray-50 cursor-pointer">
-                <div className="flex gap-2 w-full"><span className="text-gray-500 font-bold w-[12px]">5</span><span className="hover:underline">오늘의 식단</span></div>
-                <span className="text-[#ff3300] text-[9px] w-[20px] text-right">▲ 2</span>
               </div>
             </div>
           </div>
 
-          {/* 우측 중앙 광고/이벤트 박스 */}
-          <div className="bg-[#f2fbff] border border-[#aedff3] h-[120px] flex flex-col justify-center items-center text-center cursor-pointer hover:bg-[#e4ebf0]">
-            <div className="text-[24px] font-black tracking-tighter text-[#ff6600] leading-none mb-1">2024.12</div>
-            <div className="text-[13px] font-bold text-[#649cb4]">포레스트의<br/>새로운 생각!</div>
+          {/* 우측 중앙 새가족 환영 박스 */}
+          <div className="bg-[#fff9e6] border border-[#ffdf73] h-[120px] flex flex-col justify-center items-center text-center cursor-pointer hover:bg-[#fff4cc] transition-colors group">
+            <div className="text-[22px] font-black tracking-tighter text-[#ff8c00] leading-none mb-1 group-hover:scale-110 transition-transform">🎉 Welcome!</div>
+            <div className="text-[12px] font-bold text-[#b56500] mt-1">{latestNewcomer} 가정의<br/>새가족 등록을 환영합니다!</div>
           </div>
 
           {/* 선물가게 프리뷰 */}
           <div className="border border-gray-300 bg-white">
             <div className="bg-[#f0f0f0] p-1.5 flex justify-between items-center border-b border-gray-300">
               <span className="font-bold text-[11px] text-[#ff6600]">선물가게</span>
-              <span className="text-[9px] text-gray-500">스킨 | 미니미 | 음악 <span className="border border-gray-300 px-0.5 ml-1 bg-white cursor-pointer">+</span></span>
+              <span className="text-[9px] text-gray-500">스킨 | 미니미 | 음악 <span className="border border-gray-300 px-0.5 ml-1 bg-white cursor-pointer" onClick={() => navigate('/gift-shop')}>+</span></span>
             </div>
-            <div className="p-2 grid grid-cols-2 gap-2">
-              <div className="flex flex-col items-center group cursor-pointer">
-                <div className="w-[85px] h-[85px] border border-gray-200 mb-1 overflow-hidden">
-                  <img src="https://picsum.photos/seed/gift1/85/85" className="w-full h-full object-cover group-hover:scale-110 transition-transform" alt="gift" />
+            <div className="p-2 flex flex-col gap-2 cursor-pointer" onClick={() => navigate('/gift-shop')}>
+              <div className="flex items-center gap-2 hover:bg-gray-50 p-1 rounded">
+                <div className="w-8 h-8 bg-indigo-100 rounded flex items-center justify-center text-lg flex-shrink-0">🎵</div>
+                <div>
+                  <div className="text-[11px] font-bold text-gray-700">BGM 음악</div>
+                  <div className="text-[10px] text-gray-400">최신 인기 음악 구매</div>
                 </div>
-                <span className="text-[11px] text-center leading-tight group-hover:underline">스킨 눈내리는 마을</span>
               </div>
-              <div className="flex flex-col items-center group cursor-pointer">
-                <div className="w-[85px] h-[85px] border border-gray-200 mb-1 overflow-hidden">
-                  <img src="https://picsum.photos/seed/gift2/85/85" className="w-full h-full object-cover group-hover:scale-110 transition-transform" alt="gift" />
+              <div className="flex items-center gap-2 hover:bg-gray-50 p-1 rounded">
+                <div className="w-8 h-8 bg-blue-100 rounded flex items-center justify-center text-lg flex-shrink-0">🌊</div>
+                <div>
+                  <div className="text-[11px] font-bold text-gray-700">미니홈피 스킨</div>
+                  <div className="text-[10px] text-gray-400">나만의 홈피 꾸미기</div>
                 </div>
-                <span className="text-[11px] text-center leading-tight group-hover:underline">스킨 따스한 방안</span>
               </div>
+              <div className="text-center text-[10px] text-[#ff6600] font-bold border-t border-gray-100 pt-1.5 hover:underline">▶ 선물가게 전체보기</div>
             </div>
           </div>
 
         </div>
       </div>
+
+      {/* 쪽지 받은쪽지함 모달 */}
+      {isInboxOpen && (
+        <MessageInboxModal
+          isOpen={isInboxOpen}
+          onClose={() => setIsInboxOpen(false)}
+          currentUser={user}
+          messages={messages}
+          onReply={(receiver) => {
+            setIsInboxOpen(false);
+            setReplyReceiver(receiver);
+            setIsMsgSendOpen(true);
+          }}
+        />
+      )}
+
+      {/* 일촌 신청 팝업 (로그인 직후 자동 + 수동 클릭) */}
+      <IlchonInboxModal
+        isOpen={isIlchonInboxOpen}
+        onClose={() => setIsIlchonInboxOpen(false)}
+        requests={pendingIlchonRequests}
+      />
+
+      {/* 답장쓰기 모달 */}
+      {isMsgSendOpen && replyReceiver && (
+        <MessageSendModal
+          isOpen={isMsgSendOpen}
+          onClose={() => { setIsMsgSendOpen(false); setReplyReceiver(null); }}
+          currentUser={user}
+          receiver={replyReceiver}
+        />
+      )}
+
+      {/* 도토리 충전 모달 */}
+      <DotoriRechargeModal
+        isOpen={isRechargeOpen}
+        onClose={() => setIsRechargeOpen(false)}
+        currentDotori={memberInfo?.dotori ?? 0}
+        onSendMessage={() => {
+          setReplyReceiver({ userId: 'admin', displayName: '포레스트' });
+          setIsMsgSendOpen(true);
+        }}
+      />
+
+      {/* 전체 회원 관리 모달 (관리자 전용) */}
+      <MemberManageModal
+        isOpen={isMemberManageOpen}
+        onClose={() => setIsMemberManageOpen(false)}
+      />
+
+      {/* 사람검색 모달 */}
+      <PeopleSearchModal
+        isOpen={isPeopleSearchOpen}
+        onClose={() => setIsPeopleSearchOpen(false)}
+        initialQuery={searchQuery}
+      />
+
+      {/* 수련회 공통 팝업 모달 */}
+      {retreatModalContent && (
+        <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-[400px] border border-[#ff6600] shadow-2xl relative">
+            <div className="bg-[#ff6600] text-white p-2 flex justify-between items-center">
+              <span className="font-bold text-[12px]">
+                {retreatModalContent === 'food' && '🍽️ 오늘의 식단'}
+                {retreatModalContent === 'praise' && '🎸 찬양팀 라인업'}
+                {retreatModalContent === 'fee' && '💰 수련회 회비 납부 안내'}
+                {retreatModalContent === 'map' && '📍 리조트 오시는 길'}
+              </span>
+              <button onClick={() => setRetreatModalContent(null)} className="text-white hover:text-gray-200 font-bold text-lg leading-none">&times;</button>
+            </div>
+            <div className="p-6 text-[12px] text-gray-700 max-h-[60vh] overflow-y-auto">
+              {retreatModalContent === 'food' && (
+                <div className="text-center">
+                  <div className="text-[40px] mb-2">🥩</div>
+                  <h3 className="font-bold text-[16px] mb-4 text-[#ff3300]">금요일 저녁은 바베큐 파티!</h3>
+                  <div className="text-left border border-gray-200 bg-gray-50 p-3 rounded">
+                    <p className="mb-2"><strong>1일차 저녁:</strong> 무한리필 바베큐, 소시지 구이</p>
+                    <p className="mb-2"><strong>2일차 아침:</strong> 아메리칸 브렉퍼스트 (호텔식)</p>
+                    <p className="mb-2"><strong>2일차 점심:</strong> 닭갈비 볶음밥</p>
+                    <p><strong>2일차 저녁:</strong> 제육볶음 정식</p>
+                  </div>
+                </div>
+              )}
+              {retreatModalContent === 'praise' && (
+                <div>
+                  <h3 className="font-bold text-[14px] mb-3">저녁 집회 찬양 콘티 (Setlist)</h3>
+                  <ul className="space-y-3">
+                    <li className="flex gap-2 border-b border-gray-100 pb-2">
+                      <span className="text-blue-500">▶</span>
+                      <div>
+                        <div className="font-bold">은혜 (Grace)</div>
+                        <div className="text-[10px] text-gray-500">마커스 워십</div>
+                      </div>
+                    </li>
+                    <li className="flex gap-2 border-b border-gray-100 pb-2">
+                      <span className="text-blue-500">▶</span>
+                      <div>
+                        <div className="font-bold">나는 주만 높이리</div>
+                        <div className="text-[10px] text-gray-500">제이어스(J-US)</div>
+                      </div>
+                    </li>
+                    <li className="flex gap-2 pb-2">
+                      <span className="text-blue-500">▶</span>
+                      <div>
+                        <div className="font-bold">내 모든 삶의 행동 주 안에</div>
+                        <div className="text-[10px] text-gray-500">천관웅</div>
+                      </div>
+                    </li>
+                  </ul>
+                  <div className="mt-4 text-center">
+                    <a href="https://youtube.com" target="_blank" rel="noreferrer" className="text-blue-500 hover:underline">유튜브로 미리 듣기</a>
+                  </div>
+                </div>
+              )}
+              {retreatModalContent === 'fee' && (
+                <div className="text-center">
+                  <div className="text-[40px] mb-2">🌰</div>
+                  <h3 className="font-bold text-[14px] mb-2">도토리 대신 회비를 충전해주세요!</h3>
+                  <div className="bg-[#fff4e5] border border-[#ffcc80] p-4 text-left rounded my-4">
+                    <div className="font-bold text-[#e65100] mb-1">국민은행 123456-78-901234</div>
+                    <div className="text-gray-600 text-[11px] mb-2">예금주: 포레스트청년부</div>
+                    <ul className="list-disc pl-4 text-[11px]">
+                      <li>직장인: 50,000원</li>
+                      <li>학생/취준생: 30,000원</li>
+                      <li className="mt-1 text-gray-500">입금자명: 이름+목장 (예: 홍길동1목장)</li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+              {retreatModalContent === 'map' && (
+                <div className="text-center">
+                  <h3 className="font-bold text-[14px] mb-2">양평 블룸비스타 리조트</h3>
+                  <div className="w-full h-[150px] bg-gray-200 mb-3 flex items-center justify-center border border-gray-300">
+                    <span className="text-gray-500">(지도 API 또는 약도 이미지 공간)</span>
+                  </div>
+                  <p className="text-[11px] text-gray-600 mb-4">경기 양평군 강하면 강남로 316</p>
+                  <a href="https://map.kakao.com" target="_blank" rel="noreferrer" className="bg-[#fee500] text-[#191919] px-4 py-2 font-bold rounded hover:brightness-95 block">카카오맵 길찾기</a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      
+      {/* 사전등록 명단 모달 */}
+      {isRegListOpen && (
+        <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-[400px] border border-gray-400 shadow-2xl relative">
+            <div className="bg-[#f0f0f0] border-b border-gray-300 p-2 flex justify-between items-center">
+              <span className="font-bold text-[12px] text-gray-700">📝 가을수련회 신청자 명단</span>
+              <button onClick={() => setIsRegListOpen(false)} className="text-gray-500 hover:text-red-500 font-bold">×</button>
+            </div>
+            <div className="p-4 text-[12px]">
+              <div className="bg-blue-50 border border-blue-200 text-blue-700 p-2 text-center font-bold mb-3 rounded">
+                현재 총 {registeredMembers.length}명이 신청 완료했습니다! 🎉
+              </div>
+              <div className="grid grid-cols-2 gap-2 max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
+                {registeredMembers.map((m, idx) => (
+                  <div key={idx} className="flex justify-between items-center bg-gray-50 border border-gray-200 p-1.5 rounded">
+                    <span className="font-bold">{m.name}</span>
+                    <span className="text-[10px] text-gray-500 bg-white px-1 border border-gray-100 rounded">{m.group}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 text-[10px] text-gray-400 text-center">
+                * 구글폼 신청 결과가 관리자에 의해 수동으로 업데이트되는 명단입니다.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 이스터에그 모달 */}
+      {isEasterEggOpen && (
+        <div className="fixed inset-0 bg-black/60 z-[110] flex items-center justify-center p-4">
+          <div className="bg-white w-[300px] border-[3px] border-[#ff3300] shadow-2xl relative rounded-lg overflow-hidden animate-bounce">
+            <div className="bg-[#ff3300] text-white p-2 text-center font-black text-[14px]">
+              🎉 보물찾기 성공! 🎉
+            </div>
+            <div className="p-5 text-center flex flex-col items-center">
+              <div className="text-[50px] mb-2">🎁</div>
+              <h3 className="font-bold text-[16px] text-gray-800 mb-2">매점 특별 간식 교환권</h3>
+              <p className="text-[11px] text-gray-600 break-keep mb-4">
+                이 화면을 캡처해서 수련회 당일 스태프에게 보여주시면 시크릿 야식을 드립니다! 🤫
+              </p>
+              <button 
+                onClick={() => setIsEasterEggOpen(false)} 
+                className="bg-[#333] text-white px-4 py-1.5 font-bold text-[12px] rounded hover:bg-black transition-colors"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      
+      {/* 수련회 동영상 모달 */}
+      {isVideoModalOpen && (
+        <div className="fixed inset-0 bg-black/70 z-[120] flex items-center justify-center p-4">
+          <div className="bg-white rounded shadow-2xl relative overflow-hidden w-full max-w-[800px] border border-gray-600">
+            <div className="bg-[#333] text-white p-2 flex justify-between items-center">
+              <span className="font-bold text-[13px]">🎬 수련회 동영상</span>
+              <button onClick={() => setIsVideoModalOpen(false)} className="text-gray-400 hover:text-white font-bold text-[18px] leading-none">&times;</button>
+            </div>
+            <div className="p-4 bg-black flex justify-center">
+              <iframe 
+                width="100%" 
+                height="450" 
+                src="https://www.youtube.com/embed/fX-k-y3EkQc?autoplay=1" 
+                title="수련회 홍보 영상" 
+                frameBorder="0" 
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
+                allowFullScreen
+              ></iframe>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

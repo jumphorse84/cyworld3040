@@ -19,6 +19,16 @@ import {
   FURNITURE_ITEMS,
   FRAMES
 } from '../constants/miniroomData';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db, storage } from '../lib/firebase';
+import { ref, uploadString, getDownloadURL } from 'firebase/storage';
+import html2canvas from 'html2canvas-pro';
+
+declare global {
+  interface Window {
+    Kakao: any;
+  }
+}
 
 function StaticSpriteThumbnail({ icon, frames, idleSequence }: { icon: string, frames?: any[], idleSequence?: number[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -62,12 +72,104 @@ function StaticSpriteThumbnail({ icon, frames, idleSequence }: { icon: string, f
 
 export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, setFloor, roomData, onSave, isAdmin, canEdit }: any) {
   const [placedItems, setPlacedItems] = useState<{instanceId: string, item: any, x: number, y: number, rotation?: number, direction?: number}[]>(roomData.placedItems || []);
+  const [customInventoryItems, setCustomInventoryItems] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!ownerId) return;
+    const unsub = onSnapshot(collection(db, 'users', ownerId, 'inventory'), (snap) => {
+      const items = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setCustomInventoryItems(items);
+    }, (error) => {
+      console.error("Error fetching inventory: ", error);
+    });
+    return () => unsub();
+  }, [ownerId]);
+
+  useEffect(() => {
+    if (roomData && roomData.placedItems) {
+      setPlacedItems(roomData.placedItems);
+    }
+  }, [roomData]);
   const [deletedInventoryIds, setDeletedInventoryIds] = useState<string[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [resizingId, setResizingId] = useState<string | null>(null);
   const [resizeHandle, setResizeHandle] = useState<string | null>(null);
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [editingBubbleId, setEditingBubbleId] = useState<string | null>(null);
+
+  const captureRef = useRef<HTMLDivElement>(null);
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [canvasSnapshots, setCanvasSnapshots] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (window.Kakao && !window.Kakao.isInitialized()) {
+      window.Kakao.init('5470bb583a19e4747018f5a47d1334f3');
+    }
+  }, []);
+
+  const handleKakaoShare = async () => {
+    if (!captureRef.current) return;
+    
+    // Step 1: Snapshot all canvases BEFORE React re-render removes them
+    const snapshots: Record<string, string> = {};
+    captureRef.current.querySelectorAll('canvas').forEach((c) => {
+      const id = c.closest('[data-instance-id]')?.getAttribute('data-instance-id');
+      if (id) {
+        try { snapshots[id] = c.toDataURL('image/png'); } catch(e) { /* ignore */ }
+      }
+    });
+    setCanvasSnapshots(snapshots);
+    setIsCapturing(true);
+    
+    try {
+      // Wait for React to re-render DOM with static <img> placeholders
+      await new Promise(resolve => setTimeout(resolve, 200));
+
+      const canvas = await html2canvas(captureRef.current, {
+        useCORS: true,
+        scale: 2,
+        backgroundColor: null,
+        logging: false
+      });
+      
+      const dataUrl = canvas.toDataURL('image/png');
+      
+      const fileName = `miniroom_shares/${ownerId}_${Date.now()}.png`;
+      const storageRef = ref(storage, fileName);
+      await uploadString(storageRef, dataUrl, 'data_url');
+      const downloadURL = await getDownloadURL(storageRef);
+      
+      if (window.Kakao) {
+        window.Kakao.Share.sendDefault({
+          objectType: 'feed',
+          content: {
+            title: 'FOREST3040 미니룸에 놀러오세요!',
+            description: '아기자기하게 꾸며진 나만의 공간, 미니룸을 구경해보세요.',
+            imageUrl: downloadURL,
+            link: {
+              mobileWebUrl: window.location.href,
+              webUrl: window.location.href,
+            },
+          },
+          buttons: [
+            {
+              title: '미니홈피 방문하기',
+              link: {
+                mobileWebUrl: window.location.href,
+                webUrl: window.location.href,
+              },
+            },
+          ],
+        });
+      }
+    } catch (err: any) {
+      console.error(err);
+      alert(`카카오톡 전송 중 오류가 발생했습니다.\n원인: ${err?.message || JSON.stringify(err)}`);
+    } finally {
+      setIsCapturing(false);
+      setCanvasSnapshots({});
+    }
+  };
   const dragRef = useRef<{ 
     id: string, 
     startX: number, 
@@ -249,27 +351,41 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
   };
 
   const [activeCategory, setActiveCategory] = useState('캐릭터');
+  const [showSaveAction, setShowSaveAction] = useState(false);
+
+  const handleSaveClick = () => {
+    onSave({ placedItems });
+    setShowSaveAction(true);
+    setTimeout(() => setShowSaveAction(false), 1500);
+  };
 
   return (
-    <div className="space-y-4 font-['Dotum']">
+    <div className="flex flex-col h-full bg-white relative">
+      {isCapturing && (
+        <div className="absolute inset-0 bg-black/60 z-[200] flex flex-col items-center justify-center">
+          <div className="text-[50px] animate-bounce mb-4">📸</div>
+          <div className="text-white font-bold text-[14px] bg-[#ff6600] px-5 py-3 rounded-full shadow-lg border border-white/50">
+            미니룸 사진을 인화 중입니다... 찰칵!
+          </div>
+        </div>
+      )}
       <div className="bg-white p-4 border border-gray-200 rounded-sm shadow-sm">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <h3 className="text-[12px] font-bold text-[#2d8db7]">미니룸</h3>
-            {isAdmin && <span className="text-[9px] text-red-500 font-bold border border-red-500 px-1 rounded-sm">관리자 특수모드</span>}
+            {isAdmin && <span className="text-[9px] text-red-500 font-bold border border-red-500 px-1 rounded-sm ml-1">관리자 특수모드</span>}
             {!canEdit && <span className="text-[10px] text-gray-400 font-normal ml-2">(미니룸은 주인만 꾸밀 수 있습니다)</span>}
           </div>
           {canEdit && (
             <div className="flex gap-2">
-              <button 
-                onClick={addBubbleToRoom}
-                className="flex items-center gap-1 bg-white border border-gray-300 text-gray-600 text-[10px] px-3 py-1 rounded-sm hover:bg-gray-50 transition-colors shadow-sm"
-              >
-                <MessageSquare size={10} />
-                말풍선 추가
-              </button>
-              <button 
-                onClick={() => onSave({ placedItems })}
+          <button 
+            onClick={handleKakaoShare}
+            className={`px-3 py-1 bg-[#f9e000] text-[#3a1d1d] text-[11px] font-bold border border-[#d4b900] hover:bg-[#ebd300] transition-colors flex items-center gap-1 ${isCapturing ? 'opacity-50 pointer-events-none' : ''}`}
+          >
+            카카오톡 전송
+          </button>
+          <button 
+                onClick={handleSaveClick}
                 className="bg-[#2d8db7] hover:bg-[#207297] text-white text-[10px] px-3 py-1 rounded-sm shadow-sm transition-colors"
               >
                 저장하기
@@ -279,7 +395,8 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
         </div>
         
         <div 
-          className="w-full aspect-[16/9] border border-gray-300 rounded-sm relative overflow-hidden shadow-inner select-none"
+          ref={captureRef}
+          className="w-full aspect-[16/9] border border-gray-300 rounded-sm relative overflow-hidden shadow-inner select-none bg-white"
           style={getFloorStyle(floor)}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -301,6 +418,16 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
           
           <div className="absolute top-0 left-1/2 w-[1px] h-[50%] opacity-20" style={{ backgroundColor: 'black' }}></div>
 
+          {/* Save Action Overlay */}
+          {showSaveAction && (
+            <div className="absolute inset-0 z-[100] flex items-center justify-center pointer-events-none bg-black/10 transition-colors">
+              <div className="bg-white/95 px-6 py-3 rounded-full shadow-lg border-2 border-[#2d8db7] flex items-center gap-2 animate-save-pop">
+                <span className="text-[20px]">💾</span>
+                <span className="text-[#2d8db7] font-bold text-[14px] drop-shadow-sm">미니룸이 저장되었습니다!</span>
+              </div>
+            </div>
+          )}
+
           {/* Draggable Items */}
           {[...placedItems].sort((a, b) => a.y - b.y).map(el => {
             const isBubble = el.item.type === 'bubble';
@@ -310,6 +437,7 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
             return (
                <div
                  key={el.instanceId}
+                 data-instance-id={el.instanceId}
                  className={`absolute flex flex-col items-center group ${isEditing ? 'z-50' : ''}`}
                  style={{ left: `${el.x}%`, top: `${el.y}%`, transform: 'translate(-50%, -100%)' }}
                  onMouseDown={(e) => {
@@ -362,16 +490,25 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
                         ) : ( <div className="text-center font-bold text-gray-700">{el.item.text}</div> )}
                         <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-white border-b border-r border-gray-300 transform rotate-45"></div>
                       </div>
-                   ) : el.item.isSprite ? (
-                      <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center z-10 pointer-events-auto">
-                         <AnimatedSpriteCharacter width={el.item.width} height={el.item.height} icon={el.item.icon} idleSequence={el.item.idleSequence} greetSequence={el.item.greetSequence} heartSequence={el.item.heartSequence} frames={el.item.frames} noBreathing={el.item.noBreathing} actionSequences={el.item.actionSequences} />
-                      </div>
-                   ) : el.item.isMultiDir ? (
+                    ) : el.item.isSprite ? (
+                       isCapturing && canvasSnapshots[el.instanceId] ? (
+                         <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center z-10 pointer-events-none">
+                           <img 
+                             src={canvasSnapshots[el.instanceId]} 
+                             style={{ width: '100%', height: '100%', objectFit: 'contain', imageRendering: 'pixelated' }}
+                           />
+                         </div>
+                       ) : (
+                         <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center z-10 pointer-events-auto">
+                            <AnimatedSpriteCharacter width={el.item.width} height={el.item.height} icon={el.item.icon} idleSequence={el.item.idleSequence} greetSequence={el.item.greetSequence} heartSequence={el.item.heartSequence} frames={el.item.frames} noBreathing={el.item.noBreathing} actionSequences={el.item.actionSequences} />
+                         </div>
+                       )
+                    ) : el.item.isMultiDir ? (
                       <div 
                         style={{ 
                           width: el.item.width, 
                           height: el.item.height,
-                          backgroundImage: `url(${el.item.icon})`,
+                          backgroundImage: `url(${el.item.icon.startsWith('/') ? window.location.origin + el.item.icon : el.item.icon})`,
                           backgroundSize: '400% 100%',
                           backgroundPosition: `${(el.direction || 0) * 33.3333}% 0%`,
                           imageRendering: 'pixelated',
@@ -380,7 +517,7 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
                       />
                    ) : (
                       <div style={{ width: el.item.width, height: el.item.height }} className="relative flex items-center justify-center pointer-events-none z-10">
-                        {el.item.emoji ? ( <span style={{ fontSize: `${el.item.height * 0.8}px` }} className="drop-shadow-md">{el.item.icon}</span> ) : ( <img src={el.item.icon} className={`w-full h-full object-bottom object-contain filter drop-shadow-[0_4px_3px_rgba(0,0,0,0.3)] ${el.item.icon === '/yb.gif' ? 'scale-[2.5] origin-bottom mix-blend-multiply !drop-shadow-none' : ''}`} style={{ imageRendering: 'pixelated' }} /> )}
+                        {el.item.emoji ? ( <span style={{ fontSize: `${el.item.height * 0.8}px` }} className="drop-shadow-md">{el.item.icon}</span> ) : ( <img src={el.item.icon.startsWith('/') ? window.location.origin + el.item.icon : el.item.icon} className={`w-full h-full object-bottom object-contain filter drop-shadow-[0_4px_3px_rgba(0,0,0,0.3)] ${el.item.icon === '/yb.gif' ? 'scale-[2.5] origin-bottom mix-blend-multiply !drop-shadow-none' : ''}`} style={{ imageRendering: 'pixelated' }} /> )}
                       </div>
                    )}
                    {canEdit && isSelected && <button className="absolute -top-3 -right-3 w-6 h-6 bg-red-500 text-white rounded-full text-[14px] font-bold flex items-center justify-center opacity-80 hover:opacity-100 z-30 shadow-md transition-opacity cursor-pointer" onClick={(e) => removeItem(e, el.instanceId)}>×</button>}
@@ -431,37 +568,54 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
                  <span className={`text-[10px] font-bold ${floor?.id === f.id ? 'text-[#2d8db7]' : 'text-black group-hover:text-[#2d8db7]'}`}>{f.name}</span>
                </div>
             ))}
-            {['캐릭터', '가구', '소품'].includes(activeCategory) && (
-              FURNITURE_ITEMS.filter(it => {
-                const mappedType = activeCategory === '캐릭터' ? 'character' : activeCategory === '가구' ? 'furniture' : 'prop';
+            {['캐릭터', '가구', '소품'].includes(activeCategory) && (() => {
+              const mappedType = activeCategory === '캐릭터' ? 'character' : activeCategory === '가구' ? 'furniture' : 'prop';
+              
+              const staticItems = FURNITURE_ITEMS.filter(it => {
                 const hasAccess = isAdmin || ['character_man', 'character_woman'].includes(it.id);
                 return it.type === mappedType && hasAccess && !deletedInventoryIds.includes(it.id);
-              }).length > 0 ? (
-                FURNITURE_ITEMS.filter(it => {
-                  const mappedType = activeCategory === '캐릭터' ? 'character' : activeCategory === '가구' ? 'furniture' : 'prop';
-                  const hasAccess = isAdmin || ['character_man', 'character_woman'].includes(it.id);
-                  return it.type === mappedType && hasAccess && !deletedInventoryIds.includes(it.id);
-                }).map((it) => (
-                   <div key={it.id} onClick={() => addItemToRoom(it)} className="relative flex flex-col items-center gap-1 cursor-pointer group">
-                     <button onClick={(e) => removeInventoryItem(e, it.id)} className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full text-[12px] font-bold flex items-center justify-center opacity-70 hover:opacity-100 z-10 shadow-sm">×</button>
+              });
+              
+              const customItems = customInventoryItems.filter(it => {
+                const itemMappedType = it.category === 'minimi' ? 'character' : it.category === 'miniroom' ? 'furniture' : it.category === 'avatar' ? 'prop' : '';
+                return itemMappedType === mappedType && !deletedInventoryIds.includes(it.id);
+              }).map(it => ({
+                id: it.id,
+                name: it.name,
+                type: mappedType,
+                icon: it.imageUrl || '',
+                width: 50,
+                height: 70,
+                isSprite: false,
+                isMultiDir: false
+              }));
+
+              const displayItems = [...staticItems, ...customItems];
+
+              return displayItems.length > 0 ? (
+                displayItems.map((it) => {
+                  const item = it as any;
+                  return (
+                   <div key={item.id} onClick={() => addItemToRoom(item)} className="relative flex flex-col items-center gap-1 cursor-pointer group">
+                     <button onClick={(e) => removeInventoryItem(e, item.id)} className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full text-[12px] font-bold flex items-center justify-center opacity-70 hover:opacity-100 z-10 shadow-sm">×</button>
                      <div className="w-14 h-14 bg-white border border-gray-200 group-hover:border-[#2d8db7] rounded-sm shadow-sm flex items-center justify-center p-1 overflow-hidden transition-colors">
-                       {it.thumbnail ? (
-                         <img src={it.thumbnail} className="max-w-full max-h-full object-contain" />
-                       ) : it.emoji ? (
-                         <span style={{ fontSize: '24px' }}>{it.icon}</span>
-                       ) : it.isSprite ? (
+                       {item.thumbnail ? (
+                         <img src={item.thumbnail} className="max-w-full max-h-full object-contain" />
+                       ) : item.emoji ? (
+                         <span style={{ fontSize: '24px' }}>{item.icon}</span>
+                       ) : item.isSprite ? (
                          <StaticSpriteThumbnail 
-                           icon={it.icon} 
-                           frames={it.frames}
-                           idleSequence={it.idleSequence}
+                           icon={item.icon} 
+                           frames={item.frames}
+                           idleSequence={item.idleSequence}
                          />
-                       ) : it.isMultiDir ? (
+                       ) : item.isMultiDir ? (
                          <div className="w-full h-full flex items-center justify-center p-1">
                            <div 
                              style={{ 
                                width: '28px', 
                                height: '100%',
-                               backgroundImage: `url(${it.icon})`,
+                               backgroundImage: `url(${item.icon})`,
                                backgroundSize: '400% 100%',
                                backgroundPosition: '33.3333% 0%', 
                                backgroundRepeat: 'no-repeat',
@@ -470,20 +624,21 @@ export default function MiniroomView({ ownerId, wallpaper, setWallpaper, floor, 
                            />
                          </div>
                        ) : (
-                         <img src={it.icon} className="max-w-full max-h-full object-contain" /> 
+                         <img src={item.icon} className="max-w-full max-h-full object-contain" /> 
                        )}
                      </div>
-                     <span className="text-[10px] text-gray-700 font-bold group-hover:text-[#2d8db7]">{it.name}</span>
+                     <span className="text-[10px] text-gray-700 font-bold group-hover:text-[#2d8db7]">{item.name}</span>
                    </div>
-                ))
+                  );
+                })
               ) : (
                 <div className="col-span-full flex flex-col items-center justify-center py-10 text-gray-400 gap-2">
                   <Box size={24} className="opacity-50" />
                   <div className="text-[11px] font-bold">보유 중인 아이템이 없습니다.</div>
                   <div className="text-[10px] text-gray-400">선물가게에서 도토리로 아이템을 구매해보세요!</div>
                 </div>
-              )
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

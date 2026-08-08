@@ -17,23 +17,11 @@ interface IlchonRequestModalProps {
   };
 }
 
-const PRESET_NAMES = [
-  '친한친구',
-  '직장동료',
-  '클럽친구',
-  '학교동창',
-  '평생지기',
-  '나의반쪽',
-  '멋진선배',
-  '이쁜동생',
-  '직접입력',
-];
-
 export const IlchonRequestModal: React.FC<IlchonRequestModalProps> = ({ isOpen, onClose, targetUser, currentUser }) => {
-  const [receiverIlchonName, setReceiverIlchonName] = useState('친한친구'); // 나를 부를 명칭
-  const [requesterIlchonName, setRequesterIlchonName] = useState('친한친구'); // 상대방을 부를 명칭
-  const [customReceiverName, setCustomReceiverName] = useState('');
-  const [customRequesterName, setCustomRequesterName] = useState('');
+  // 나를 부를 명칭 (상대방이 나를 부르는 호칭)
+  const [receiverIlchonName, setReceiverIlchonName] = useState('친한친구');
+  // 상대방을 부를 명칭 (내가 상대방을 부르는 호칭)
+  const [requesterIlchonName, setRequesterIlchonName] = useState('친한친구');
   const [message, setMessage] = useState('일촌 신청합니다.');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentUserMinime, setCurrentUserMinime] = useState<string>('/1.png');
@@ -62,13 +50,12 @@ export const IlchonRequestModal: React.FC<IlchonRequestModalProps> = ({ isOpen, 
 
   const handleSubmit = async () => {
     if (isSubmitting) return;
-
     if (!currentUser.uid || !targetUser.uid) return;
 
-    const finalReceiverName = receiverIlchonName === '직접입력' ? customReceiverName : receiverIlchonName;
-    const finalRequesterName = requesterIlchonName === '직접입력' ? customRequesterName : requesterIlchonName;
+    const finalReceiverName = receiverIlchonName.trim();
+    const finalRequesterName = requesterIlchonName.trim();
 
-    if (!finalReceiverName.trim() || !finalRequesterName.trim()) {
+    if (!finalReceiverName || !finalRequesterName) {
       alert('일촌명을 입력해주세요.');
       return;
     }
@@ -129,128 +116,94 @@ export const IlchonRequestModal: React.FC<IlchonRequestModalProps> = ({ isOpen, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-transparent">
-      {/* Background overlay (slightly dim or transparent depending) */}
-      <div className="fixed inset-0 bg-black/10" onClick={onClose}></div>
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-transparent">
+      <div className="fixed inset-0 bg-black/20" onClick={onClose}></div>
       
-      <div className="bg-white w-[420px] shadow-[0_0_10px_rgba(0,0,0,0.2)] border border-gray-400 relative z-10 flex flex-col font-sans">
-        {/* Header */}
-        <div className="bg-[#fafafa] border-b border-gray-300 px-3 py-2 flex justify-between items-center">
-          <div className="font-bold text-[#ff6600] flex items-center gap-1 text-[13px]">
-            <span className="text-[#ff6600] pb-[2px]">♡</span> 일촌 신청
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 font-light text-xl leading-none">×</button>
+      <div 
+        className="relative z-10 w-[420px] h-[550px] bg-no-repeat bg-center bg-[length:100%_100%] font-['Dotum'] text-[12px]"
+        style={{ backgroundImage: "url('/ilchon_call.jpg')" }}
+      >
+        {/* 닫기 버튼 */}
+        <button 
+          onClick={onClose} 
+          className="absolute top-[18px] right-[24px] text-gray-500 hover:text-red-500 font-bold text-lg leading-none bg-transparent"
+        >
+          ×
+        </button>
+
+        {/* 1. 보내는 이 이름 */}
+        <div className="absolute top-[65px] left-[105px] font-bold text-blue-700 text-[13px]">
+          {currentUser.displayName}
         </div>
 
-        {/* Content */}
-        <div className="p-4 bg-white">
-          <div className="flex items-start gap-4 mb-4">
-            <div className="w-[60px] h-[60px] bg-[#0a463a] flex items-center justify-center">
-              <img 
-                src={currentUserMinime} 
-                alt="My Avatar" 
-                className="w-[50px] h-[50px] object-contain"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-            <div className="pt-1 text-[12px] text-[#333]">
-              <span className="font-bold text-[#145287] text-[13px]">{targetUser.displayName}</span>
-              <span className="text-[13px]">님께</span><br/>
-              <span className="text-[13px]">일촌을 신청합니다.</span>
-            </div>
-          </div>
+        {/* 2. 미니미 이미지 */}
+        <img 
+          src={currentUserMinime} 
+          alt="My Avatar" 
+          className="absolute top-[88px] left-[55px] w-[65px] object-contain drop-shadow-md"
+          referrerPolicy="no-referrer"
+        />
 
-          {/* Dotted border container */}
-          <div className="border border-dashed border-[#dce2e8] bg-[#f9f9f9] p-3 mb-4 text-[12px]">
-            {/* 나를 어떻게 부를까 */}
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-36 text-right text-gray-500">
-                <span className="text-[#ff6600] font-bold">일촌</span> 님을 {targetUser.displayName}님의
-              </div>
-              <div className="flex items-center gap-1">
-                <select 
-                  className="border border-[#ccc] p-[2px] bg-white text-[12px] h-[22px]"
-                  value={receiverIlchonName}
-                  onChange={(e) => setReceiverIlchonName(e.target.value)}
-                >
-                  {PRESET_NAMES.map(n => <option key={n} value={n}>{n}</option>)}
-                </select>
-                {receiverIlchonName === '직접입력' && (
-                  <input 
-                    type="text" 
-                    className="border border-[#ccc] p-[2px] w-16 h-[22px] text-[12px]" 
-                    value={customReceiverName}
-                    onChange={(e) => setCustomReceiverName(e.target.value)}
-                    maxLength={10}
-                  />
-                )}
-                <span className="text-gray-600">로</span>
-              </div>
-            </div>
-
-            {/* 상대를 어떻게 부를까 */}
-            <div className="flex items-center gap-2">
-              <div className="w-36 text-right text-gray-500">
-                {targetUser.displayName}님을 <span className="text-[#ff6600] font-bold">일촌</span> 님의
-              </div>
-              <div className="flex items-center gap-1">
-                <select 
-                  className="border border-[#ccc] p-[2px] bg-white text-[12px] h-[22px]"
-                  value={requesterIlchonName}
-                  onChange={(e) => setRequesterIlchonName(e.target.value)}
-                >
-                  {PRESET_NAMES.map(n => <option key={n} value={n}>{n}</option>)}
-                </select>
-                {requesterIlchonName === '직접입력' && (
-                  <input 
-                    type="text" 
-                    className="border border-[#ccc] p-[2px] w-16 h-[22px] text-[12px]" 
-                    value={customRequesterName}
-                    onChange={(e) => setCustomRequesterName(e.target.value)}
-                    maxLength={10}
-                  />
-                )}
-                <span className="text-gray-600">로</span>
-              </div>
-            </div>
-            
-            <div className="mt-2 pt-2 border-t border-dashed border-[#dce2e8] ml-[150px] text-[11px] text-[#888] leading-tight">
-              바꾸고 싶어요<br/>
-              예) 상대방을 나의 멋진 선배로 나를 상대방의 예쁜 후배로
-            </div>
-          </div>
-
-          <div className="mb-4">
-            <textarea 
-              className="w-full border border-[#ccc] p-3 h-[70px] resize-none text-[12px] text-[#333]"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="일촌 신청 메시지를 입력해주세요."
-            />
-          </div>
-
-          <div className="text-center text-[11px] text-[#666] mb-4">
-            상대방이 동의하시면 일촌이 맺어집니다
-          </div>
-
-          <div className="flex justify-center gap-3">
-            <button 
-              onClick={handleSubmit} 
-              disabled={isSubmitting}
-              className="px-4 py-1.5 bg-white border border-[#ccc] hover:bg-gray-50 flex items-center gap-1 text-[12px] text-[#333]"
-            >
-              ✉️ 보내기
-            </button>
-            <button 
-              onClick={onClose}
-              className="px-4 py-1.5 bg-white border border-[#ccc] hover:bg-gray-50 flex items-center gap-1 text-[12px] text-red-600"
-            >
-              ✕ 취소
-            </button>
-          </div>
+        {/* 3. ~님께 일촌을 신청합니다 */}
+        <div className="absolute top-[128px] left-[148px] text-blue-700 font-bold text-[12px]">
+          {targetUser.displayName}님께 일촌을 신청합니다.
         </div>
+
+        {/* 4. 호칭 설정 영역 (첫 번째 줄) — 직접 입력 */}
+        <div className="absolute top-[235px] left-[40px] flex items-center font-bold text-gray-600 tracking-tighter text-[11px]">
+          <span className="text-blue-700">{targetUser.displayName}</span>님을&nbsp;
+          <span className="text-blue-700">{currentUser.displayName}</span>님의
+          <input
+            type="text"
+            className="border border-black p-0.5 text-[11px] h-[20px] w-[75px] ml-1 font-normal"
+            value={receiverIlchonName}
+            onChange={(e) => setReceiverIlchonName(e.target.value)}
+            placeholder="친한친구"
+            maxLength={10}
+          />
+          <span className="ml-1">으로</span>
+        </div>
+
+        {/* 5. 호칭 설정 영역 (두 번째 줄) — 직접 입력 */}
+        <div className="absolute top-[260px] left-[40px] flex items-center font-bold text-gray-600 tracking-tighter text-[11px]">
+          <span className="text-blue-700">{currentUser.displayName}</span>님을&nbsp;
+          <span className="text-blue-700">{targetUser.displayName}</span>님의
+          <input
+            type="text"
+            className="border border-black p-0.5 text-[11px] h-[20px] w-[75px] ml-1 font-normal"
+            value={requesterIlchonName}
+            onChange={(e) => setRequesterIlchonName(e.target.value)}
+            placeholder="친한친구"
+            maxLength={10}
+          />
+          <span className="ml-1">으로</span>
+        </div>
+
+        {/* 6. 메시지 텍스트 박스 */}
+        <textarea 
+          className="absolute top-[388px] left-[40px] w-[340px] h-[52px] border border-gray-400 p-2 resize-none text-[12px] bg-transparent outline-none"
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+        />
+
+        {/* 7. 이미지 버튼들 */}
+        <div className="absolute bottom-[23px] left-1/2 -translate-x-1/2 flex gap-3">
+          <button 
+            onClick={handleSubmit} 
+            disabled={isSubmitting}
+            className="hover:opacity-90 active:scale-95 outline-none bg-transparent border-none p-0"
+          >
+            <img src="/send.jpg" alt="보내기" className="cursor-pointer h-[26px]" />
+          </button>
+          <button 
+            onClick={onClose}
+            className="hover:opacity-90 active:scale-95 outline-none bg-transparent border-none p-0"
+          >
+            <img src="/cancel.jpg" alt="취소" className="cursor-pointer h-[26px]" />
+          </button>
+        </div>
+
       </div>
     </div>
   );
 };
-

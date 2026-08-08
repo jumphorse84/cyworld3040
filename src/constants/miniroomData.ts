@@ -36,7 +36,6 @@ export const FURNITURE_ITEMS = [
   // --- 캐릭터 ---
   { id: 'character_man', name: '숲지기(남)', type: 'character', isSprite: false, isMultiDir: true, price: 0, width: 65, height: 110, icon: '/3.png', thumbnail: '/1.png', emoji: false },
   { id: 'character_woman', name: '숲지기(여)', type: 'character', isSprite: false, isMultiDir: true, price: 0, width: 65, height: 110, icon: '/4.png', thumbnail: '/2.png', emoji: false },
-  { id: 'character_sprite', name: '모션캐릭터', type: 'character', isSprite: true, price: 0, width: 150, height: 150, icon: '/character-sprite.png', emoji: false },
   { id: 'character_lee', name: 'LEE', type: 'character', isSprite: true, price: 0, width: 150, height: 150, icon: '/LEE.png', emoji: false,
     frames: [
       { sx: 0, sy: 5, sw: 155, sh: 232 },
